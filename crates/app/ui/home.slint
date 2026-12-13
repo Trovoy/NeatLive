@@ -1,0 +1,584 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { Icon, IconButton, TabRow, Chip, Dropdown , SmoothIcon } from "components.slint";
+import { PageTop } from "chrome.slint";
+import { Prefs } from "prefs.slint";
+
+export struct RoomItem {
+    room-id: string,
+    title: string,
+    user-name: string,
+    online: string,
+    // Category it streams in; "" when unknown.
+    area: string,
+    cover: image,
+    has-cover: bool,
+    initial: string,
+    tint: color,
+    avatar: image,
+    has-avatar: bool,
+}
+
+// Where the clicked card was: the room grows out of it (see app.slint).
+export global Hero {
+    in-out property <length> x;
+    in-out property <length> y;
+    in-out property <length> width;
+    in-out property <length> height;
+}
+
+export struct SiteTab {
+    id: string,
+    name: string,
+}
+
+component RoomCard inherits Rectangle {
+    in property <RoomItem> room;
+    callback clicked;
+    // Cards are recreated whenever the list is replaced; fade them in.
+    opacity: 0;
+    init => { self.opacity = 1; }
+    animate opacity { duration: 260ms; easing: ease-out; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            Hero.x = cov.absolute-position.x;
+            Hero.y = cov.absolute-position.y;
+            Hero.width = cov.width;
+            Hero.height = cov.height;
+            root.clicked();
+        }
+    }
+    cov := Rectangle {
+        y: 0;
+        height: self.width * 9 / 16;
+        border-radius: 11px;
+        clip: true;
+        background: Theme.panel;
+        if root.room.has-cover: Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.room.cover;
+            image-fit: ImageFit.cover;
+            opacity: 0;
+            init => { self.opacity = 1; }
+            animate opacity { duration: 220ms; }
+        }
+        // Darkens the bottom third so the labels read on any picture.
+        Rectangle { background: @linear-gradient(0deg, #040509AB 0%, #04050900 33%); }
+        // Hover: the picture brightens a touch instead of moving.
+        Rectangle {
+            background: #FFFFFF;
+            opacity: ta.has-hover ? 0.06 : 0;
+            animate opacity { duration: 180ms; easing: ease-out; }
+        }
+        if root.room.area != "": Text {
+            x: 11px;
+            y: parent.height - 8px - self.height;
+            text: root.room.area;
+            font-size: 12px;
+            color: #FFFFFF;
+        }
+        if root.room.online != "": HorizontalLayout {
+            // 2px less than the left label: the last glyph carries its own margin.
+            x: parent.width - 9px - self.preferred-width;
+            y: parent.height - 8px - self.height;
+            height: 18px;
+            spacing: 4px;
+            VerticalLayout { alignment: center; Icon { d: Icons.fire; size: 14px; weight: 1.9px; color: #FFFFFF; } }
+            Text { text: root.room.online; font-size: 12px; color: #FFFFFF; vertical-alignment: center; }
+        }
+        // Hairline rim, drawn over the picture.
+        Rectangle { border-radius: parent.border-radius; border-width: 1px; border-color: #FFFFFF12; }
+    }
+    HorizontalLayout {
+        y: cov.height + 12px;
+        height: 45px;
+        padding-left: 1px;
+        padding-right: 1px;
+        spacing: 11px;
+        if Prefs.show-avatar: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 34px;
+                height: 34px;
+                border-radius: 17px;
+                clip: true;
+                background: root.room.tint;
+                Text { text: root.room.initial; font-size: 13px; font-weight: Theme.w-strong; color: #2A2622; }
+                if root.room.has-avatar: Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.room.avatar;
+                    image-fit: ImageFit.cover;
+                    opacity: 0;
+                    init => { self.opacity = 1; }
+                    animate opacity { duration: 200ms; }
+                }
+                Rectangle { border-radius: 17px; border-width: 1px; border-color: #FFFFFF1A; }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 3px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.room.title;
+                font-size: 15px;
+                font-weight: 600;
+                color: ta.has-hover ? Theme.accent : Theme.text;
+                animate color { duration: 200ms; }
+                overflow: elide;
+            }
+            Text {
+                text: root.room.user-name;
+                font-size: 12.5px;
+                color: Theme.muted;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+// Set while the sidebar or the window glides to a new size. Card grids keep
+// their column count meanwhile (cards just stretch), then fade into the new
+// arrangement once it lands, instead of reshuffling on every frame. Off
+// otherwise, so resizing the window by hand reflows at once.
+export global Motion {
+    in-out property <bool> hold;
+    // The window is gliding to or from maximized, to this window width: the
+    // grids lay out for that width straight away and the moving window edge
+    // reveals or covers them, so no card moves or stretches on the way.
+    in-out property <bool> glide;
+    in-out property <length> glide-to-w;
+    // Bumped by Ctrl+K: the home search box takes the focus.
+    in-out property <int> focus-search;
+}
+
+// Responsive grid of room cards; `avail` is the width it may fill.
+export component RoomGrid inherits Rectangle {
+    in property <length> avail-now;
+    // Width at the end of a window glide (see Motion.glide).
+    property <length> avail: Motion.glide ? root.avail-now + Motion.glide-to-w - Theme.win-w : root.avail-now;
+    in property <[RoomItem]> rooms;
+    callback open-room(string);
+    property <length> gap: 20px;
+    property <length> row-gap: 29px;
+    // Columns are counted as if the sidebar were open, so folding it only
+    // widens the cards: nothing changes place. (214 - 72 = the width it gives.)
+    property <length> slack: Prefs.sidebar-collapsed ? 142px : 0px;
+    property <int> live-cols: max(1, floor((avail - slack + gap) / (250px + gap)));
+    property <int> cols: live-cols;
+    property <bool> hold: Motion.hold;
+    // Held while the sidebar slides (the width is mid-way then).
+    changed live-cols => { if (!root.hold) { root.cols = root.live-cols; } }
+    changed hold => { if (!root.hold) { root.cols = root.live-cols; } }
+    property <length> card-w: (avail - (cols - 1) * gap) / cols;
+    property <length> card-h: card-w * 9 / 16 + 57px;
+    property <int> rows: floor((rooms.length + cols - 1) / cols);
+    height: max(0px, rows * (card-h + row-gap) - row-gap);
+    for room[i] in root.rooms: RoomCard {
+        x: mod(i, root.cols) * (root.card-w + root.gap);
+        y: floor(i / root.cols) * (root.card-h + root.row-gap);
+        width: root.card-w;
+        height: root.card-h;
+        room: room;
+        clicked => { root.open-room(room.room-id); }
+    }
+}
+
+component SearchBox inherits Rectangle {
+    callback search(string);
+    // Showing search results: the × stays even after the text is edited away.
+    in property <bool> active;
+    public function clear() {
+        input.text = "";
+        root.search("");
+    }
+    public function focus-input() { input.focus(); }
+    height: 38px;
+    border-radius: 10px;
+    // Quiet until used: a faint well with no outline; a little lighter under
+    // the pointer, and the full box with the accent outline once typing.
+    property <bool> lit: input.has-focus || input.text != "" || root.active;
+    background: root.lit ? Theme.hover : box-ta.has-hover ? Theme.hover.transparentize(0.3) : Theme.hover.transparentize(0.55);
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent : root.lit ? Theme.border : transparent;
+    animate border-color, background { duration: 120ms; }
+    box-ta := TouchArea { mouse-cursor: text; clicked => { input.focus(); } }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: input.text != "" || input.preedit-text != "" || root.active ? 5px : 10px;
+        spacing: 10px;
+        Rectangle {
+            width: 18px;
+            SmoothIcon { source: @image-url("../assets/icons/search.svg"); size: 18px; tint: root.lit ? Theme.muted : Theme.dim; }
+        }
+        // Esc clears the box and goes back to the recommendations.
+        FocusScope {
+            horizontal-stretch: 1;
+            key-pressed(e) => {
+                if (e.text == Key.Escape && (input.text != "" || root.active)) {
+                    root.clear();
+                    return accept;
+                }
+                reject
+            }
+            input := TextInput {
+                width: parent.width;
+                vertical-alignment: center;
+                font-family: Theme.ui-font;
+                font-size: 14px;
+                font-weight: Theme.w-search;
+                color: Theme.text;
+                // While an IME is composing, Slint draws the pinyin as a selection: keep it plain.
+                selection-background-color: self.preedit-text != "" ? transparent : Theme.accent-soft;
+                selection-foreground-color: Theme.text;
+                single-line: true;
+                accepted => { root.search(self.text); }
+            }
+            if input.text == "" && input.preedit-text == "": Text {
+                x: 0;
+                width: parent.width;
+                text: "搜索主播、房间号，或粘贴直播链接";
+                font-family: Theme.ui-font;
+                font-size: 14px;
+                font-weight: Theme.w-search;
+                color: Theme.dim;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        if input.text == "" && input.preedit-text == "" && !root.active: Rectangle {
+            width: 46px;
+            Rectangle {
+                width: 46px;
+                height: 20px;
+                border-radius: 5px;
+                border-width: 1px;
+                border-color: Theme.border.transparentize(0.4);
+                Text { text: "Ctrl K"; font-size: 11px; color: Theme.dim; }
+            }
+        }
+        if input.text != "" || input.preedit-text != "" || root.active: Rectangle {
+            width: 28px;
+            IconButton {
+                // Concentric with the box: 10px corners, 5px inset.
+                width: 28px;
+                height: 28px;
+                border-radius: 5px;
+                icon: Icons.close;
+                tooltip: "清除搜索 (Esc)";
+                clicked => { root.clear(); }
+            }
+        }
+    }
+}
+
+// A chip placed by the app: wrapped rows are worked out from the page width.
+export struct HomeCat {
+    label: string,
+    group: int,
+    x: length,
+    y: length,
+    w: length,
+}
+
+// A borderless text button with an icon and a chevron (全部分区 ⌄).
+component FilterButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> open;
+    in property <bool> chevron: true;
+    callback clicked;
+    height: 32px;
+    width: row.preferred-width + 18px;
+    border-radius: 8px;
+    background: ta.has-hover || root.open ? Theme.hover : transparent;
+    animate background { duration: 140ms; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    row := HorizontalLayout {
+        x: 9px;
+        width: parent.width - 18px;
+        spacing: 7px;
+        VerticalLayout { alignment: center; Icon { d: root.icon; size: 15px; color: ta.has-hover ? Theme.text : Theme.lite; } }
+        Text { text: root.label; font-size: 13px; color: ta.has-hover ? Theme.text : Theme.lite; vertical-alignment: center; }
+        if root.chevron: VerticalLayout {
+            alignment: center;
+            Icon {
+                d: Icons.chevron-down;
+                size: 13px;
+                weight: 2px;
+                color: Theme.muted;
+                transform-rotation: root.open ? 180deg : 0deg;
+                animate transform-rotation { duration: 180ms; easing: ease-out; }
+            }
+        }
+    }
+}
+
+// The platform's categories: groups on the left, the open group's
+// sub-categories on the right. 全部分区 goes back to the recommendations.
+component CatMenu inherits FilterButton {
+    in property <[HomeCat]> chips;
+    in property <[string]> subs;
+    in property <int> group;
+    in property <string> sub;
+    callback opening(int);
+    callback picked(int, int);
+    callback recommend();
+    property <int> shown-group: -1;
+    property <int> cols: 3;
+    property <length> cell: 120px;
+    property <length> side-w: 124px;
+    icon: Icons.grid;
+    label: root.group < 0 ? "全部分区" : root.sub;
+    open: dd.is-open;
+    function show-group(g: int) {
+        root.shown-group = g;
+        root.opening(g);
+    }
+    clicked => {
+        if (!dd.is-open) {
+            root.show-group(root.group >= 0 ? root.group : root.chips.length > 1 ? root.chips[1].group : -1);
+        }
+        dd.toggle();
+    }
+    dd := Dropdown {
+        anchor-width: root.width;
+        anchor-height: root.height;
+        align-right: true;
+        panel-width: root.side-w + root.cols * root.cell + 18px;
+        panel-height: min(380px, max(root.chips.length * 34px, ceil(root.subs.length / root.cols) * 34px) + 10px);
+        // Groups
+        Flickable {
+            x: 6px;
+            y: 6px;
+            width: root.side-w;
+            height: dd.panel-height - 12px;
+            content-height: root.chips.length * 34px - 2px;
+            // Same 2px gap between rows as the sub-categories on the right.
+            for c[i] in root.chips: Rectangle {
+                y: i * 34px;
+                height: 32px;
+                border-radius: 7px;
+                // Orange only for the current pick; the group whose subs are
+                // shown on the right just gets the grey hover fill.
+                property <bool> on: c.group < 0 ? root.group < 0 : c.group == root.group;
+                property <bool> browsing: c.group >= 0 && c.group == root.shown-group && !on;
+                background: on ? Theme.accent-soft : (browsing || gta.has-hover) ? Theme.hover : transparent;
+                animate background { duration: 100ms; }
+                gta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        if (c.group < 0) {
+                            root.recommend();
+                            dd.close();
+                        } else {
+                            root.show-group(c.group);
+                        }
+                    }
+                }
+                Text {
+                    x: 10px;
+                    width: parent.width - 16px;
+                    text: c.group < 0 ? "全部分区" : c.label;
+                    font-size: 13px;
+                    color: on ? Theme.accent : Theme.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+        Rectangle { x: root.side-w + 8px; y: 10px; width: 1px; height: dd.panel-height - 20px; background: Theme.border; }
+        // Sub-categories of the shown group
+        Flickable {
+            x: root.side-w + 12px;
+            y: 6px;
+            width: root.cols * root.cell;
+            height: dd.panel-height - 12px;
+            content-height: ceil(root.subs.length / root.cols) * 34px;
+            for s[i] in root.subs: Rectangle {
+                property <bool> on: root.shown-group == root.group && s == root.sub;
+                x: mod(i, root.cols) * root.cell;
+                y: floor(i / root.cols) * 34px;
+                width: root.cell - 4px;
+                height: 32px;
+                border-radius: 7px;
+                background: on ? Theme.accent-soft : sta.has-hover ? Theme.hover : transparent;
+                animate background { duration: 100ms; }
+                sta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.picked(root.shown-group, i);
+                        dd.close();
+                    }
+                }
+                Text {
+                    x: 10px;
+                    width: parent.width - 16px;
+                    text: s;
+                    font-size: 13px;
+                    color: on ? Theme.accent : Theme.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}
+
+export component HomePage inherits Rectangle {
+    in property <string> greeting;
+    in property <[string]> site-names;
+    in property <int> site-index;
+    in property <[RoomItem]> rooms;
+    in property <string> section-title: "推荐直播";
+    in property <bool> loading;
+    // A page that arrived while loading may still leave the view short.
+    changed loading => { if (!root.loading) { sv.more-if-short(); } }
+    in property <bool> has-more;
+    in property <string> error;
+    // This platform's categories: group names, the open group's subs, the pick
+    in property <[HomeCat]> cat-chips;
+    in property <length> cat-height;
+    in property <[string]> cat-subs;
+    in property <int> cat-group: -1;
+    in property <string> cat-sub;
+    in property <bool> searching;
+    callback cat-width(length);
+    callback cat-group-opening(int);
+    callback cat-sub-picked(int, int);
+    callback cat-recommend();
+    callback site-selected(int);
+    callback open-room(string);
+    callback load-more();
+    callback search(string);
+    callback retry();
+    callback multi();
+
+    property <length> content-w: sv.visible-width - 66px;
+    changed content-w => { root.cat-width(root.content-w); }
+    init => { root.cat-width(root.content-w); }
+    property <int> focus-tick: Motion.focus-search;
+    changed focus-tick => { sbox.focus-input(); }
+
+    VerticalLayout {
+        PageTop {
+            title: root.searching ? "搜索结果" : root.section-title;
+            trial: true;
+            Rectangle { horizontal-stretch: 1; }
+            VerticalLayout {
+                alignment: center;
+                sbox := SearchBox {
+                    width: min(395px, root.width * 0.36);
+                    active: root.searching;
+                    search(k) => { root.search(k); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                FilterButton {
+                    icon: Icons.tiles;
+                    label: "多画面";
+                    chevron: false;
+                    height: 36px;
+                    clicked => { root.multi(); }
+                }
+            }
+        }
+        // Platform tabs, then the category menu and refresh at the right.
+        Rectangle {
+            height: 49px;
+            Rectangle { x: 33px; y: parent.height - 1px; width: parent.width - 66px; height: 1px; background: Theme.border; }
+            HorizontalLayout {
+                padding-left: 33px;
+                padding-right: 33px;
+                spacing: 8px;
+                if root.searching: VerticalLayout {
+                    alignment: center;
+                    Chip { label: "返回推荐"; clicked => { sbox.clear(); } }
+                }
+                if root.searching: Rectangle { width: 10px; }
+                TabRow {
+                    height: 49px;
+                    gap: 26px;
+                    trial: true;
+                    labels: root.site-names;
+                    index: root.site-index;
+                    selected(i) => { root.site-selected(i); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                if !root.searching && root.cat-chips.length > 1: VerticalLayout {
+                    alignment: center;
+                    CatMenu {
+                        chips: root.cat-chips;
+                        subs: root.cat-subs;
+                        group: root.cat-group;
+                        sub: root.cat-sub;
+                        opening(g) => { root.cat-group-opening(g); }
+                        picked(g, s) => { root.cat-sub-picked(g, s); }
+                        recommend => { root.cat-recommend(); }
+                    }
+                }
+                Rectangle { width: 1px; VerticalLayout { alignment: center; Rectangle { height: 18px; background: Theme.border; } } }
+                VerticalLayout {
+                    alignment: center;
+                    IconButton { icon: Icons.refresh; subtle: true; tooltip: "换一批"; clicked => { root.retry(); } }
+                }
+            }
+        }
+        sv := ScrollView {
+            vertical-stretch: 1;
+            // Near the bottom, or the list doesn't fill the view (a short
+            // first page in a maximized window has nothing to scroll), get more.
+            function more-if-short() {
+                if (root.has-more && !root.loading
+                    && -self.content-y + self.visible-height > self.content-height - 400px) {
+                    root.load-more();
+                }
+            }
+            changed content-y => { self.more-if-short(); }
+            changed visible-height => { self.more-if-short(); }
+            changed content-height => { self.more-if-short(); }
+            VerticalLayout {
+                padding-left: 33px;
+                padding-right: 33px;
+                padding-top: 23px;
+                padding-bottom: 30px;
+                spacing: 24px;
+                if root.error != "": Rectangle {
+                    height: 120px;
+                    border-radius: 13px;
+                    background: Theme.panel;
+                    opacity: 0;
+                    init => { self.opacity = 1; }
+                    animate opacity { duration: 180ms; easing: ease-out; }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 12px;
+                        Text { text: root.error; color: Theme.muted; font-size: 13px; horizontal-alignment: center; wrap: word-wrap; }
+                        HorizontalLayout {
+                            alignment: center;
+                            Chip { label: "重试"; clicked => { root.retry(); } }
+                        }
+                    }
+                }
+                RoomGrid {
+                    avail-now: root.content-w;
+                    rooms: root.rooms;
+                    open-room(id) => { root.open-room(id); }
+                }
+                if root.loading: Text {
+                    text: "加载中…";
+                    color: Theme.muted;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                    opacity: 0;
+                    init => { self.opacity = 1; }
+                    animate opacity { duration: 180ms; }
+                }
+            }
+        }
+    }
+}

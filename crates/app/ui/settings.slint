@@ -1,0 +1,1099 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { Prefs } from "prefs.slint";
+import { Icon, Switch, Select, TextField, Chip, PrimaryButton, Appear, IconButton , LitSurface , TipSource, ValueSlider } from "components.slint";
+
+// A labelled group of rows on a rounded panel. The first section of a page
+// may leave out its label.
+component Section inherits VerticalLayout {
+    in property <string> title;
+    // One grey line under the title, outside the panel.
+    in property <string> note;
+    spacing: 0px;
+    if root.title != "": Text {
+        height: 44px;
+        text: root.title;
+        font-size: 14px;
+        font-weight: Theme.w-strong;
+        color: Theme.lite;
+        vertical-alignment: bottom;
+    }
+    if root.note != "": Text {
+        height: self.preferred-height + 4px;
+        vertical-alignment: bottom;
+        text: root.note;
+        font-size: 12.5px;
+        color: Theme.muted;
+        wrap: word-wrap;
+    }
+    if root.title != "": Rectangle { height: root.note != "" ? 12px : 11px; }
+    if root.title == "": Rectangle { height: 18px; }
+    LitSurface {
+        radius: 13px;
+        VerticalLayout {
+            padding-left: 19px;
+            padding-right: 19px;
+            @children
+        }
+    }
+}
+
+// One setting: optional icon, title and grey explanation, the control at the right.
+// A hairline separates it from the row above (none above the first row).
+component Row inherits Rectangle {
+    in property <string> icon;
+    in property <string> title;
+    in property <string> subtitle;
+    min-height: 62px;
+    if root.y > 0.5px: Rectangle { y: 0; height: 1px; background: Theme.border; }
+    HorizontalLayout {
+        padding-top: 14px;
+        padding-bottom: 14px;
+        padding-left: 1px;
+        padding-right: 1px;
+        spacing: 14px;
+        if root.icon != "": VerticalLayout {
+            alignment: center;
+            Icon { d: root.icon; size: 19px; weight: 1.7px; color: Theme.muted; }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 4px;
+            horizontal-stretch: 1;
+            Text { text: root.title; font-size: 14px; color: Theme.text; }
+            if root.subtitle != "": Text {
+                text: root.subtitle;
+                font-size: 12.5px;
+                color: Theme.muted;
+                wrap: word-wrap;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            @children
+        }
+    }
+}
+
+// A key name in a small outlined box.
+component Kbd inherits Rectangle {
+    in property <string> text;
+    height: 22px;
+    width: kt.preferred-width + 12px;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: Theme.border;
+    kt := Text { text: root.text; font-size: 12px; color: Theme.muted; }
+}
+
+// Sketch of the app in one theme, for the theme picker.
+component ThemeSketch inherits Rectangle {
+    in property <bool> dark;
+    property <color> page: root.dark ? #16171C : #F6F6F9;
+    property <color> side: root.dark ? #212229 : #E7E7EF;
+    property <color> ink: root.dark ? #ECECF1 : #24252D;
+    // Placed by the card: inset 10% at the sides and 13px from the top,
+    // running past the bottom edge.
+    border-radius: 7px;
+    clip: true;
+    background: root.page;
+    Rectangle {
+        x: 0;
+        width: root.width * 0.26;
+        background: root.side;
+        Rectangle { x: 6px; y: 12px; width: 22px; height: 6px; border-radius: 2px; background: Theme.accent-base; }
+        for i in 4: Rectangle { x: 6px; y: 33px + i * 11px; width: root.width * 0.15; height: 4px; border-radius: 2px; background: root.ink.transparentize(0.82); }
+    }
+    Rectangle { x: root.width * 0.3; y: 15px; width: root.width * 0.26; height: 4px; border-radius: 2px; background: root.ink.transparentize(0.26); }
+    for i in 6: Rectangle {
+        property <length> cw: (root.width * 0.7 - 16px - 10px) / 3;
+        x: root.width * 0.3 + mod(i, 3) * (self.cw + 5px);
+        y: 29px + floor(i / 3) * (self.cw / 1.5 + 7px);
+        width: self.cw;
+        height: self.cw / 1.5;
+        border-radius: 3px;
+        background: i == 0 ? Theme.accent-base.transparentize(0.22) : root.ink.transparentize(0.885);
+    }
+}
+
+// 跟随系统 / 浅色 / 深色 as three small pictures.
+component ThemeCards inherits HorizontalLayout {
+    property <int> current: Prefs.theme-follow ? 0 : Theme.dark ? 2 : 1;
+    spacing: 16px;
+    for label[i] in ["跟随系统", "浅色", "深色"]: VerticalLayout {
+        spacing: 10px;
+        horizontal-stretch: 1;
+        Rectangle {
+            height: 108px;
+            // The selection ring sits 2px outside the card: 11 + 2 + 2 = 15px corners.
+            Rectangle {
+                x: -4px;
+                y: -4px;
+                width: parent.width + 8px;
+                height: parent.height + 8px;
+                border-radius: 15px;
+                border-width: 2px;
+                border-color: i == root.current ? Theme.accent : transparent;
+                animate border-color { duration: 160ms; }
+            }
+            card := Rectangle {
+                border-radius: 11px;
+                clip: true;
+                border-width: 1px;
+                border-color: #FFFFFF15;
+                background: i == 0 ? @linear-gradient(115deg, #B9BECB 0%, #464758 100%)
+                    : i == 1 ? @linear-gradient(110deg, #A9B2BD 0%, #D1D3DC 100%)
+                    : @linear-gradient(130deg, #625047 0%, #413F49 100%);
+                if i != 2: ThemeSketch { dark: false; x: card.width * 0.1; y: 13px; width: card.width * 0.8; height: card.height; }
+                if i == 2: ThemeSketch { dark: true; x: card.width * 0.1; y: 13px; width: card.width * 0.8; height: card.height; }
+                // 跟随系统: the right half shows the dark version.
+                if i == 0: Rectangle {
+                    x: card.width / 2;
+                    width: card.width / 2;
+                    clip: true;
+                    background: #464758;
+                    ThemeSketch { dark: true; x: card.width * 0.1 - card.width / 2; y: 13px; width: card.width * 0.8; height: card.height; }
+                }
+            }
+            ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    Prefs.theme-follow = i == 0;
+                    if i == 1 { Theme.dark = false; }
+                    if i == 2 { Theme.dark = true; }
+                    Prefs.theme-follow-changed();
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            spacing: 7px;
+            VerticalLayout {
+                alignment: center;
+                Icon { d: [Icons.display, Icons.sun, Icons.moon][i]; size: 15px; color: i == root.current ? Theme.accent : Theme.lite; }
+            }
+            Text { text: label; font-size: 13px; color: i == root.current ? Theme.text : Theme.lite; }
+        }
+    }
+}
+
+// The six accent colours.
+export global Accents {
+    out property <[color]> colors: [#FF9053, #EE728A, #B299FF, #719AFF, #43C5B0, #87CA68];
+    out property <[string]> names: ["日落橙", "珊瑚粉", "薰衣草", "晴空蓝", "薄荷绿", "青苹果"];
+}
+
+component AccentSwatches inherits HorizontalLayout {
+    spacing: 13px;
+    // Each dot sits 4px inside its ring box; pull the row out by that much
+    // so the last dot ends in line with the switches below.
+    padding-right: -4px;
+    for c[i] in Accents.colors: Rectangle {
+        width: 30px;
+        height: 30px;
+        // Ring 3px outside a 22px dot: 11 + 3 + 1 = 15px.
+        Rectangle {
+            border-radius: 15px;
+            border-width: 1px;
+            border-color: i == Prefs.accent-index ? c : transparent;
+        }
+        Rectangle {
+            width: 22px;
+            height: 22px;
+            border-radius: 11px;
+            background: c;
+            if i == Prefs.accent-index: Icon { d: Icons.check; size: 14px; weight: 2.2px; color: #101113; }
+        }
+        sw-ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                Prefs.accent-index = i;
+                Theme.accent-base = c;
+                Prefs.accent-changed(i);
+            }
+        }
+        TipSource { text: Accents.names[i]; on: sw-ta.has-hover; }
+    }
+}
+
+
+// Add/remove list used for the keyword and user shields.
+component ShieldList inherits VerticalLayout {
+    in property <string> title;
+    in property <string> hint;
+    in property <string> placeholder;
+    in property <string> empty-text;
+    in property <[string]> items;
+    callback add(string);
+    callback remove(int);
+    padding-left: 1px;
+    padding-right: 1px;
+    padding-top: 0px;
+    padding-bottom: 14px;
+    spacing: 0px;
+    Rectangle { height: 1px; background: Theme.border; }
+    VerticalLayout {
+    padding-left: 33px;
+    padding-top: 11px;
+    spacing: 10px;
+    VerticalLayout {
+        spacing: 3px;
+        Text { text: root.title + (root.items.length > 0 ? "（" + root.items.length + "）" : ""); font-size: 14px; color: Theme.text; }
+        Text { text: root.hint; font-size: 12px; color: Theme.muted; wrap: word-wrap; }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        field := TextField {
+            horizontal-stretch: 1;
+            placeholder: root.placeholder;
+            accepted(t) => {
+                if (t != "") {
+                    root.add(t);
+                    self.clear();
+                }
+            }
+        }
+        Chip {
+            label: "添加";
+            clicked => {
+                if (field.text != "") {
+                    root.add(field.text);
+                    field.clear();
+                }
+            }
+        }
+    }
+    if root.items.length == 0: Text {
+        text: root.empty-text;
+        font-size: 12px;
+        color: Theme.muted;
+        opacity: 0;
+        init => { self.opacity = 1; }
+        animate opacity { duration: 180ms; }
+    }
+    for it[i] in root.items: Rectangle {
+        height: 34px;
+        border-radius: 8px;
+        background: row-ta.has-hover ? Theme.hover : transparent;
+        animate background { duration: 100ms; }
+        opacity: 0;
+        init => { self.opacity = 1; }
+        animate opacity { duration: 180ms; easing: ease-out; }
+        row-ta := TouchArea { }
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 4px;
+            Text {
+                text: it;
+                font-size: 13px;
+                color: Theme.text;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            Rectangle {
+                width: 28px;
+                Rectangle {
+                    width: 26px;
+                    height: 26px;
+                    border-radius: 6px;
+                    background: x-ta.has-hover ? Theme.border : transparent;
+                    animate background { duration: 100ms; }
+                    x-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.remove(i); }
+                    }
+                    Icon { d: Icons.close; size: 14px; weight: 2px; color: x-ta.has-hover ? Theme.text : Theme.muted; }
+                }
+            }
+        }
+    }
+    }
+}
+
+export component SettingsPage inherits Rectangle {
+    in-out property <int> dm-size;
+    in-out property <int> dm-opacity;
+    in-out property <int> dm-area;
+    in-out property <int> dm-rate;
+    in-out property <bool> danmaku-on;
+    property <[string]> titles: ["外观与窗口","账号与平台","播放设置","弹幕与聊天","多画面","关注与提醒","快捷键","数据与同步","关于 NeatLive"];
+    property <int> page: Prefs.settings-page;
+    changed page => { sv.content-y = 0; }
+
+    sv := ScrollView {
+        HorizontalLayout {
+            alignment: center;
+            padding-left: 52px;
+            padding-right: 52px;
+            VerticalLayout {
+                width: min(805px, sv.visible-width - 104px);
+                // Title centred on the same line as the other pages' titles.
+                padding-top: 47px;
+                alignment: start;
+                padding-bottom: 56px;
+                spacing: 0px;
+                Text {
+                    text: root.titles[root.page];
+                    font-size: 25px;
+                    font-weight: Theme.w-strong;
+                    letter-spacing: -0.4px;
+                    color: Theme.text;
+                }
+                Rectangle { height: 24px; }
+                if root.page == 0: VerticalLayout {
+                    alignment: start;
+                    spacing: 0px;
+                    opacity: 0;
+                    init => { self.opacity = 1; }
+                    animate opacity { duration: 160ms; easing: ease-out; }
+                    ThemeCards { }
+                    Section {
+                        Row {
+                            icon: Icons.palette;
+                            title: "强调色";
+                            subtitle: "用于选中项、按钮和开关";
+                            AccentSwatches { }
+                        }
+                    }
+                    Section {
+                        title: "首页";
+                        Row {
+                            icon: Icons.user;
+                            title: "显示头像";
+                            subtitle: "在直播间卡片的标题旁显示主播头像";
+                            Switch { checked <=> Prefs.show-avatar; }
+                        }
+                    }
+                    Section {
+                        title: "窗口";
+                        Row {
+                            title: "点关闭按钮时";
+                            icon: Icons.close;
+                            subtitle: Prefs.close-to-tray ? "软件留在任务栏右下角的托盘里，开播提醒照常；右键托盘图标可以退出" : "直接退出软件";
+                            Select {
+                                options: ["最小化到托盘", "退出软件"];
+                                value: Prefs.close-to-tray ? 0 : 1;
+                                changed(i) => { Prefs.close-to-tray = i == 0; }
+                            }
+                        }
+                                        Row {
+                            title: "记住窗口位置和大小";
+                            icon: Icons.display;
+                            subtitle: "下次打开时恢复；原来的位置不在任何屏幕上时会自动放回主屏幕";
+                            Switch { checked <=> Prefs.remember-window; }
+                        }
+                        Row {
+                            icon: Icons.pin;
+                            title: "始终置顶";
+                            subtitle: "窗口总在其他窗口上面";
+                            Switch { checked <=> Prefs.always-on-top; toggled => { Prefs.always-on-top-changed(); } }
+                        }
+                    }
+                }
+                if root.page == 1: VerticalLayout {
+                    alignment: start;
+                    spacing: 0px;
+                    opacity: 0;
+                    init => { self.opacity = 1; }
+                    animate opacity { duration: 160ms; easing: ease-out; }
+                    Section {
+                        title: "账号";
+                        Row {
+                            title: "哔哩哔哩";
+                            icon: Icons.user;
+                            subtitle: Prefs.bili-logged ? "已登录，弹幕能看到发送者的完整昵称" : "登录后弹幕能显示发送者的完整昵称";
+                            if Prefs.bili-logged: Appear { HorizontalLayout {
+                                spacing: 10px;
+                                alignment: end;
+                                Rectangle {
+                                    width: 28px;
+                                    height: 28px;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: 14px;
+                                    clip: true;
+                                    background: Theme.hover;
+                                    if Prefs.bili-has-face: Image {
+                                        width: parent.width;
+                                        height: parent.height;
+                                        source: Prefs.bili-face;
+                                        image-fit: ImageFit.cover;
+                                        opacity: 0;
+                                        init => { self.opacity = 1; }
+                                        animate opacity { duration: 200ms; }
+                                    }
+                                }
+                                Text { text: Prefs.bili-name; font-size: 13px; color: Theme.text; vertical-alignment: center; }
+                                Chip { label: "退出登录"; clicked => { Prefs.bili-logout(); } }
+                            } }
+                            if !Prefs.bili-logged: HorizontalLayout { alignment: end; PrimaryButton { label: "扫码登录"; clicked => { Prefs.bili-login(); } } }
+                        }
+                        Row {
+                            title: "斗鱼";
+                            icon: Icons.user;
+                            subtitle: Prefs.douyu-account != "" ? Prefs.douyu-account : "不登录也能看，但高画质可能过十来分钟就断流";
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: end;
+                                if Prefs.douyu-account != "": Chip { label: "退出登录"; clicked => { Prefs.account-clear("douyu"); } }
+                                if Prefs.douyu-account == "": Chip { label: "粘贴 Cookie"; clicked => { Prefs.cookie-edit("douyu"); } }
+                                if Prefs.douyu-account == "": PrimaryButton { label: "扫码登录"; clicked => { Prefs.douyu-login(); } }
+                            }
+                        }
+                        Row {
+                            title: "抖音";
+                            icon: Icons.user;
+                            subtitle: Prefs.web-login-site == "douyin" ? "请在弹出的抖音官方登录页里扫码，登录后会自动完成"
+                                : Prefs.douyin-account != "" ? Prefs.douyin-account : "搜索抖音直播需要登录";
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: end;
+                                if Prefs.douyin-account != "": Chip { label: "退出登录"; clicked => { Prefs.account-clear("douyin"); } }
+                                if Prefs.douyin-account == "": Chip { label: "粘贴 Cookie"; clicked => { Prefs.cookie-edit("douyin"); } }
+                                if Prefs.douyin-account == "": PrimaryButton {
+                                    label: Prefs.web-login-site == "douyin" ? "等待登录…" : "扫码登录";
+                                    enabled: Prefs.web-login-site == "";
+                                    clicked => { Prefs.web-login("douyin"); }
+                                }
+                            }
+                        }
+                        Row {
+                            title: "快手";
+                            icon: Icons.user;
+                            subtitle: Prefs.web-login-site == "kuaishou" ? "请在弹出的快手官方登录页里扫码，登录后会自动完成"
+                                : Prefs.kuaishou-account != "" ? Prefs.kuaishou-account : "看快手弹幕和搜索需要登录";
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: end;
+                                if Prefs.kuaishou-account != "": Chip { label: "退出登录"; clicked => { Prefs.account-clear("kuaishou"); } }
+                                if Prefs.kuaishou-account == "": Chip { label: "粘贴 Cookie"; clicked => { Prefs.cookie-edit("kuaishou"); } }
+                                if Prefs.kuaishou-account == "": PrimaryButton {
+                                    label: Prefs.web-login-site == "kuaishou" ? "等待登录…" : "扫码登录";
+                                    enabled: Prefs.web-login-site == "";
+                                    clicked => { Prefs.web-login("kuaishou"); }
+                                }
+                            }
+                        }
+                                    }
+                    Section {
+                        title: "平台";
+                        note: "调整首页和分类里平台的顺序，关掉不看的平台。已关注的主播不受影响";
+                        for s[i] in Prefs.site-rows: Row {
+                            icon: Icons.tv;
+                            title: s.name;
+                            HorizontalLayout {
+                                spacing: 4px;
+                                IconButton { icon: Icons.chevron-up; subtle: true; tooltip: "上移"; opacity: i == 0 ? 0.3 : 1; clicked => { Prefs.site-move(i, -1); } }
+                                IconButton { icon: Icons.chevron-down; subtle: true; tooltip: "下移"; opacity: i == Prefs.site-rows.length - 1 ? 0.3 : 1; clicked => { Prefs.site-move(i, 1); } }
+                                Rectangle { width: 10px; }
+                                VerticalLayout { alignment: center; Switch { checked: s.shown; toggled(on) => { Prefs.site-toggle(i, on); } } }
+                            }
+                        }
+                                    }
+                }
+                if root.page == 2: VerticalLayout {
+                    alignment: start;
+                    spacing: 0px;
+                    opacity: 0;
+                    init => { self.opacity = 1; }
+                    animate opacity { duration: 160ms; easing: ease-out; }
+                    Section {
+                        title: "播放";
+                        Row {
+                            title: "默认清晰度";
+                            icon: Icons.display;
+                            subtitle: "进入直播间时自动选择";
+                            Select {
+                                options: ["最高", "中等", "最低"];
+                                value <=> Prefs.quality-pref;
+                            }
+                        }
+                        Row {
+                            title: "硬件解码";
+                            icon: Icons.gear;
+                            subtitle: "用显卡解码，更省 CPU；画面异常时可以关掉试试";
+                            Switch {
+                                checked <=> Prefs.hwdec;
+                                toggled => { Prefs.player-changed(); }
+                            }
+                        }
+                        Row {
+                            title: "画面比例";
+                            icon: Icons.fullscreen;
+                            subtitle: "铺满会裁掉超出窗口的部分";
+                            Select {
+                                options: ["适应窗口", "拉伸", "铺满"];
+                                value <=> Prefs.aspect;
+                                changed => { Prefs.player-changed(); }
+                            }
+                        }
+                                    }
+                    Section {
+                        title: "显卡";
+                        Row {
+                            title: "显卡偏好";
+                            icon: Icons.display;
+                            subtitle: "有独立显卡的电脑可以选高性能，画面更稳；笔记本想省电就选省电。重启软件后生效";
+                            Select {
+                                options: ["系统默认", "省电", "高性能"];
+                                value <=> Prefs.gpu-pref;
+                                changed => { Prefs.gpu-pref-changed(); }
+                            }
+                        }
+                    }
+                    Section {
+                        title: "定时关闭";
+                        Row {
+                            title: "启用定时关闭";
+                            icon: Icons.clock;
+                            subtitle: "从进入直播间开始倒计时，到点后关闭软件";
+                            Switch {
+                                checked <=> Prefs.auto-exit;
+                                toggled => { Prefs.timers-changed(); }
+                            }
+                        }
+                        if Prefs.auto-exit: Appear { Row {
+                            title: "关闭时间";
+                            icon: Icons.clock;
+                            Select {
+                                options: ["30 分钟", "1 小时", "1.5 小时", "2 小时", "3 小时"];
+                                value <=> Prefs.auto-exit-index;
+                                changed => { Prefs.timers-changed(); }
+                            }
+                        } }
+                                    }
+                    Section {
+                        title: "高级";
+                        VerticalLayout {
+                            padding-left: 1px;
+                            padding-right: 1px;
+                            padding-top: 12px;
+                            padding-bottom: 14px;
+                            spacing: 10px;
+                            VerticalLayout {
+                                spacing: 3px;
+                                Text { text: "高级 mpv 参数"; font-size: 14px; color: Theme.text; }
+                                Text {
+                                    text: "每行一个 名称=值，会覆盖上面的播放设置。不清楚用途的话请不要改";
+                                    font-size: 12px;
+                                    color: Theme.muted;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            Rectangle {
+                                height: 96px;
+                                border-radius: 8px;
+                                border-width: 1px;
+                                border-color: opts.has-focus ? Theme.accent : Theme.border;
+                                animate border-color { duration: 120ms; }
+                                background: Theme.raised;
+                                opts := TextInput {
+                                    x: 12px;
+                                    y: 8px;
+                                    width: parent.width - 24px;
+                                    height: parent.height - 16px;
+                                    text <=> Prefs.mpv-options;
+                                    single-line: false;
+                                    wrap: word-wrap;
+                                    font-size: 13px;
+                                    font-family: "Consolas";
+                                    color: Theme.text;
+                                    // While an IME is composing, Slint draws the pinyin as a selection: keep it plain.
+                                    selection-background-color: self.preedit-text != "" ? transparent : Theme.accent-soft;
+                                    selection-foreground-color: Theme.text;
+                                }
+                                if Prefs.mpv-options == "": Text {
+                                    x: 12px;
+                                    y: 8px;
+                                    text: "例如 deband=yes";
+                                    font-size: 13px;
+                                    color: Theme.muted;
+                                }
+                            }
+                            HorizontalLayout {
+                                alignment: end;
+                                PrimaryButton {
+                                    label: "应用";
+                                    clicked => { Prefs.player-changed(); }
+                                }
+                            }
+                        }
+                    }
+                }
+                if root.page == 3: VerticalLayout {
+                    alignment: start;
+                    spacing: 0px;
+                    opacity: 0;
+                    init => { self.opacity = 1; }
+                    animate opacity { duration: 160ms; easing: ease-out; }
+                    Section {
+                        title: "弹幕";
+                        Row {
+                            title: "默认显示弹幕";
+                            icon: Icons.chat;
+                            Switch { checked <=> root.danmaku-on; }
+                        }
+                        Row {
+                            title: "字号";
+                            icon: Icons.chat;
+                            HorizontalLayout {
+                                spacing: 12px;
+                                VerticalLayout { alignment: center; ValueSlider { width: 240px; display: ""; minimum: 16; maximum: 28; wheel-step: 1; value <=> root.dm-size; } }
+                                Text { width: 56px; text: root.dm-size + " px"; font-size: 13px; color: Theme.lite; horizontal-alignment: right; vertical-alignment: center; }
+                            }
+                        }
+                        Row {
+                            title: "不透明度";
+                            icon: Icons.layers;
+                            HorizontalLayout {
+                                spacing: 12px;
+                                VerticalLayout { alignment: center; ValueSlider { width: 240px; minimum: 40; maximum: 100; value <=> root.dm-opacity; } }
+                                Text { width: 56px; text: root.dm-opacity + "%"; font-size: 13px; color: Theme.lite; horizontal-alignment: right; vertical-alignment: center; }
+                            }
+                        }
+                        Row {
+                            title: "显示区域";
+                            icon: Icons.grid;
+                            HorizontalLayout {
+                                spacing: 12px;
+                                VerticalLayout { alignment: center; ValueSlider { width: 240px; minimum: 25; maximum: 100; value <=> root.dm-area; } }
+                                Text { width: 56px; text: root.dm-area >= 100 ? "全屏" : root.dm-area + "%"; font-size: 13px; color: Theme.lite; horizontal-alignment: right; vertical-alignment: center; }
+                            }
+                        }
+                        Row {
+                            title: "滚动速度";
+                            icon: Icons.chat;
+                            HorizontalLayout {
+                                spacing: 12px;
+                                VerticalLayout { alignment: center; ValueSlider { width: 240px; minimum: 50; maximum: 150; step: 10; wheel-step: 10; value <=> root.dm-rate; } }
+                                Text { width: 56px; text: (root.dm-rate / 100) + "×"; font-size: 13px; color: Theme.lite; horizontal-alignment: right; vertical-alignment: center; }
+                            }
+                        }
+                        Row {
+                            title: "描边";
+                            icon: Icons.chat;
+                            subtitle: "给弹幕加黑色描边，在亮的画面上更好认";
+                            Switch { checked <=> Prefs.dm-stroke; }
+                        }
+                                    }
+                    Section {
+                        title: "弹幕屏蔽";
+                        Row {
+                            title: "启用屏蔽";
+                            icon: Icons.shield;
+                            subtitle: "关闭后关键词和用户屏蔽都暂时失效";
+                            Switch { checked <=> Prefs.shield-on; }
+                        }
+                        ShieldList {
+                            title: "关键词";
+                            hint: "包含关键词的弹幕不显示；用 /…/ 包起来按正则匹配，例如 /\\d{6,}/ 屏蔽长串数字";
+                            placeholder: "输入关键词，回车添加";
+                            empty-text: "还没有屏蔽关键词";
+                            items: Prefs.shield-words;
+                            add(t) => { Prefs.add-word(t); }
+                            remove(i) => { Prefs.remove-word(i); }
+                        }
+                        ShieldList {
+                            title: "用户";
+                            hint: "这些用户名发的弹幕不显示，所有平台通用";
+                            placeholder: "输入用户名，回车添加";
+                            empty-text: "还没有屏蔽用户";
+                            items: Prefs.shield-users;
+                            add(t) => { Prefs.add-user(t); }
+                            remove(i) => { Prefs.remove-user(i); }
+                        }
+                                    }
+                }
+                if root.page == 4: VerticalLayout {
+                    alignment: start;
+                    spacing: 0px;
+                    opacity: 0;
+                    init => { self.opacity = 1; }
+                    animate opacity { duration: 160ms; easing: ease-out; }
+                    Section {
+                        title: "同时观看";
+                        Row {
+                            title: "画面间距";
+                            icon: Icons.tiles;
+                            subtitle: "同时看多个直播间时，画面之间留多宽的缝";
+                            Select {
+                                options: ["无", "窄", "宽"];
+                                value <=> Prefs.multi-gap;
+                                changed => { Prefs.multi-gap-changed(); }
+                            }
+                        }
+                                    }
+                }
+                if root.page == 5: VerticalLayout {
+                    alignment: start;
+                    spacing: 0px;
+                    opacity: 0;
+                    init => { self.opacity = 1; }
+                    animate opacity { duration: 160ms; easing: ease-out; }
+                    Section {
+                        title: "关注";
+                        Row {
+                            title: "自动刷新开播状态";
+                            icon: Icons.refresh;
+                            subtitle: "软件开着时定期检查关注的主播有没有开播";
+                            Switch {
+                                checked <=> Prefs.follow-auto;
+                                toggled => { Prefs.timers-changed(); }
+                            }
+                        }
+                        if Prefs.follow-auto: Appear { Row {
+                            title: "刷新间隔";
+                            icon: Icons.clock;
+                            Select {
+                                options: ["5 分钟", "10 分钟", "20 分钟", "30 分钟", "1 小时"];
+                                value <=> Prefs.follow-interval-index;
+                                changed => { Prefs.timers-changed(); }
+                            }
+                        } }
+                        Row {
+                            title: "开播提醒";
+                            icon: Icons.heart;
+                            subtitle: Prefs.follow-auto ? "关注的主播开播时弹出系统通知" : "需要先打开“自动刷新开播状态”";
+                            Switch {
+                                checked <=> Prefs.live-notify;
+                            }
+                        }
+                        ShieldList {
+                            title: "关注分组";
+                            hint: "在关注页点主播右侧的三个点，就可以把主播移到分组。删除分组不会取消关注。";
+                            placeholder: "新分组名称，比如“常看”";
+                            empty-text: "还没有分组";
+                            items: Prefs.tags;
+                            add(t) => { Prefs.add-tag(t); }
+                            remove(i) => { Prefs.remove-tag(i); }
+                        }
+                                    }
+                }
+                if root.page == 6: VerticalLayout {
+                    alignment: start;
+                    spacing: 0px;
+                    opacity: 0;
+                    init => { self.opacity = 1; }
+                    animate opacity { duration: 160ms; easing: ease-out; }
+                    Section {
+                        title: "直播间和全局";
+                        Row {
+                            icon: Icons.keys;
+                            title: "搜索";
+                            Kbd { text: "Ctrl K"; }
+                        }
+                        Row {
+                            icon: Icons.keys;
+                            title: "打开设置";
+                            Kbd { text: "Ctrl ,"; }
+                        }
+                        Row {
+                            icon: Icons.keys;
+                            title: "播放 / 暂停";
+                            Kbd { text: "空格"; }
+                        }
+                        Row {
+                            icon: Icons.keys;
+                            title: "全屏";
+                            Kbd { text: "F"; }
+                        }
+                        Row {
+                            icon: Icons.keys;
+                            title: "退出全屏";
+                            Kbd { text: "Esc"; }
+                        }
+                        Row {
+                            icon: Icons.keys;
+                            title: "开关弹幕";
+                            Kbd { text: "D"; }
+                        }
+                        Row {
+                            icon: Icons.keys;
+                            title: "静音";
+                            Kbd { text: "M"; }
+                        }
+                        Row {
+                            icon: Icons.keys;
+                            title: "刷新直播";
+                            Kbd { text: "R"; }
+                        }
+                        Row {
+                            icon: Icons.keys;
+                            title: "收起或显示侧栏";
+                            Kbd { text: "C"; }
+                        }
+                        Row {
+                            icon: Icons.keys;
+                            title: "调大 / 调小音量";
+                            Kbd { text: "↑ ↓"; }
+                        }
+                    }
+                }
+                if root.page == 7: VerticalLayout {
+                    alignment: start;
+                    spacing: 0px;
+                    opacity: 0;
+                    init => { self.opacity = 1; }
+                    animate opacity { duration: 160ms; easing: ease-out; }
+                    Section {
+                        title: "备份与同步";
+                        Row {
+                            title: "导出到文件";
+                            icon: Icons.data;
+                            subtitle: "关注、分组、观看历史和屏蔽词。不包含账号登录信息";
+                            Chip { label: "导出…"; clicked => { Prefs.export-data(); } }
+                        }
+                        Row {
+                            title: "从文件导入";
+                            icon: Icons.data;
+                            subtitle: "合并到现有数据，不会删除已有的关注";
+                            Chip { label: "导入…"; clicked => { Prefs.import-data(); } }
+                        }
+                        // Lines up with the rows' titles above, with their divider.
+                        Rectangle { height: 1px; background: Theme.border; }
+                        VerticalLayout {
+                            padding-left: 34px;
+                            padding-right: 1px;
+                            padding-top: 12px;
+                            padding-bottom: 14px;
+                            spacing: 10px;
+                            VerticalLayout {
+                                spacing: 3px;
+                                Text { text: "WebDAV 同步"; font-size: 14px; color: Theme.text; }
+                                Text { text: "在多台电脑间同步，备份会存到这个地址下的 NeatLive 文件夹。坚果云等网盘都支持 WebDAV"; font-size: 12px; color: Theme.muted; wrap: word-wrap; }
+                            }
+                            TextField { placeholder: "地址，比如 https://dav.jianguoyun.com/dav/"; text: Prefs.dav-url; edited(t) => { Prefs.dav-url = t; } }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                TextField { horizontal-stretch: 1; placeholder: "用户名"; text: Prefs.dav-user; edited(t) => { Prefs.dav-user = t; } }
+                                TextField { horizontal-stretch: 1; placeholder: "密码（网盘的应用密码）"; input-type: InputType.password; text: Prefs.dav-pass; edited(t) => { Prefs.dav-pass = t; } }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                Chip { label: "上传备份"; clicked => { if (!Prefs.sync-busy) { Prefs.dav-upload(); } } }
+                                Chip { label: "从云端恢复"; clicked => { if (!Prefs.sync-busy) { Prefs.dav-download(); } } }
+                                Text { text: Prefs.sync-status; font-size: 12px; color: Theme.muted; vertical-alignment: center; overflow: elide; }
+                            }
+                        }
+                                    }
+                    Section {
+                        title: "设备同步";
+                        Row {
+                            title: "局域网同步";
+                            icon: Icons.tiles;
+                            subtitle: "和同一个网络里的手机、电脑互传关注、分组、观看历史和屏蔽词，可以和原版 Simple Live 互通。不会传账号登录信息";
+                            Switch { checked <=> Prefs.lan-on; toggled(on) => { Prefs.lan-toggled(on); } }
+                        }
+                        if Prefs.lan-on: Appear {
+                            VerticalLayout {
+                                padding-left: 1px;
+                                padding-right: 1px;
+                                padding-bottom: 14px;
+                                spacing: 8px;
+                                if Prefs.lan-qr-ready: HorizontalLayout {
+                                    spacing: 14px;
+                                    Rectangle {
+                                        width: 112px;
+                                        height: 112px;
+                                        border-radius: 8px;
+                                        background: #FFFFFF;
+                                        Image { width: 100px; height: 100px; source: Prefs.lan-qr; image-rendering: pixelated; }
+                                    }
+                                    Text {
+                                        text: "手机上的 Simple Live 打开 同步 → 局域网同步 → 扫一扫，扫这个码就能连上这台电脑";
+                                        font-size: 12px;
+                                        color: Theme.muted;
+                                        vertical-alignment: center;
+                                        wrap: word-wrap;
+                                        horizontal-stretch: 1;
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: Prefs.lan-self;
+                                        font-size: 12px;
+                                        color: Theme.muted;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        wrap: word-wrap;
+                                    }
+                                    Chip { label: "重新搜索"; clicked => { Prefs.lan-rescan(); } }
+                                }
+                                if Prefs.lan-devices.length == 0: Text {
+                                    text: "还没找到其他设备。请在另一台设备上也打开局域网同步，或者在下面直接输入它的地址";
+                                    font-size: 12px;
+                                    color: Theme.muted;
+                                    wrap: word-wrap;
+                                }
+                                for d in Prefs.lan-devices: Rectangle {
+                                    height: 48px;
+                                    border-radius: 9px;
+                                    background: Theme.raised;
+                                    border-width: 1px;
+                                    border-color: Theme.border;
+                                    HorizontalLayout {
+                                        padding-left: 12px;
+                                        padding-right: 8px;
+                                        spacing: 10px;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            horizontal-stretch: 1;
+                                            Text { text: d.name; font-size: 13px; color: Theme.text; overflow: elide; }
+                                            Text { text: d.detail; font-size: 11px; color: Theme.muted; overflow: elide; }
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Chip { label: "发送给它"; clicked => { if (!Prefs.device-busy) { Prefs.lan-send(d.address); } } }
+                                        }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    addr := TextField {
+                                        horizontal-stretch: 1;
+                                        placeholder: "找不到时，输入对方显示的地址，比如 192.168.1.5";
+                                        accepted(t) => { if (t != "" && !Prefs.device-busy) { Prefs.lan-send(t); } }
+                                    }
+                                    Chip { label: "发送"; clicked => { if (addr.text != "" && !Prefs.device-busy) { Prefs.lan-send(addr.text); } } }
+                                }
+                            }
+                        }
+                        Row {
+                            title: "发送时覆盖对方的数据";
+                            icon: Icons.layers;
+                            subtitle: "关闭时合并到对方已有的数据里；打开后对方原来的关注、历史和屏蔽词会被替换";
+                            Switch { checked <=> Prefs.sync-overwrite; }
+                        }
+                        if Prefs.device-status != "": Appear {
+                            Text {
+                                x: 18px;
+                                width: parent.width - 36px;
+                                text: Prefs.device-status;
+                                font-size: 12px;
+                                color: Theme.muted;
+                                wrap: word-wrap;
+                            }
+                        }
+                        if Prefs.device-status != "": Rectangle { height: 12px; }
+                                    }
+                    Section {
+                        title: "排查问题";
+                        Row {
+                            title: "记录调试日志";
+                            icon: Icons.data;
+                            subtitle: Prefs.log-status != "" ? Prefs.log-status : "遇到问题时打开，把日志文件发给开发者帮助排查。日志里不含 Cookie 和密码";
+                            HorizontalLayout {
+                                spacing: 10px;
+                                alignment: end;
+                                if Prefs.debug-log: Chip { label: "打开日志文件夹"; clicked => { Prefs.open-log-folder(); } }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Switch { checked <=> Prefs.debug-log; toggled(on) => { Prefs.debug-log-changed(on); } }
+                                }
+                            }
+                        }
+                    }
+                }
+                if root.page == 8: VerticalLayout {
+                    alignment: start;
+                    spacing: 0px;
+                    opacity: 0;
+                    init => { self.opacity = 1; }
+                    animate opacity { duration: 160ms; easing: ease-out; }
+                    Section {
+                        title: "关于";
+                        Row {
+                            title: "NeatLive " + Prefs.version;
+                            subtitle: "简洁、轻快的多平台直播聚合客户端。基于开源项目 dart_simple_live 用 Rust 重写，以 GPL-3.0 协议发布";
+                        }
+                                    }
+                }
+            }
+        }
+    }
+}
+
+// Paste a cookie copied from the browser after logging in there.
+export component CookieDialog inherits Rectangle {
+    property <string> site-name: Prefs.cookie-site == "douyu" ? "斗鱼" : Prefs.cookie-site == "douyin" ? "抖音" : "快手";
+    property <string> domain: Prefs.cookie-site == "douyu" ? "www.douyu.com" : Prefs.cookie-site == "douyin" ? "www.douyin.com" : "live.kuaishou.com";
+    property <string> purpose: Prefs.cookie-site == "douyu" ? "登录后高画质不会过一会儿就断流" : Prefs.cookie-site == "douyin" ? "登录后才能搜索抖音直播" : "登录后才能看快手弹幕和搜索";
+    property <bool> shown;
+    background: #00000099;
+    opacity: 0;
+    init => { self.opacity = 1; self.shown = true; box.text = ""; }
+    animate opacity { duration: 160ms; }
+    TouchArea { }
+    Rectangle {
+        width: min(520px, parent.width - 48px);
+        height: col.preferred-height;
+        y: (parent.height - self.height) / 2 + (root.shown ? 0px : 14px);
+        animate y { duration: 220ms; easing: ease-out; }
+        border-radius: 16px;
+        background: Theme.panel;
+        border-width: 1px;
+        border-color: Theme.border;
+        col := VerticalLayout {
+            padding: 24px;
+            spacing: 14px;
+            HorizontalLayout {
+                Text { text: "配置" + root.site-name + " Cookie"; font-size: 17px; font-weight: 600; color: Theme.text; horizontal-stretch: 1; vertical-alignment: center; }
+                IconButton { icon: Icons.close; tooltip: "关闭"; clicked => { Prefs.cookie-site = ""; } }
+            }
+            Text {
+                text: root.purpose + "。\n1. 点下面的按钮，在浏览器里打开 " + root.domain + " 并登录\n2. 按 F12 打开开发者工具，切到“网络”，刷新页面，点第一个请求\n3. 在“请求标头”里找到 Cookie，复制整段值，粘贴到下面";
+                font-size: 12px;
+                color: Theme.muted;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                alignment: start;
+                Chip { label: "在浏览器里打开 " + root.domain; clicked => { Prefs.cookie-open-web(); } }
+            }
+            Rectangle {
+                height: 120px;
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: box.has-focus ? Theme.accent : Theme.border;
+                animate border-color { duration: 120ms; }
+                background: Theme.raised;
+                box := TextInput {
+                    x: 12px;
+                    y: 8px;
+                    width: parent.width - 24px;
+                    height: parent.height - 16px;
+                    single-line: false;
+                    wrap: char-wrap;
+                    font-size: 12px;
+                    font-family: "Consolas";
+                    color: Theme.text;
+                    // While an IME is composing, Slint draws the pinyin as a selection: keep it plain.
+                    selection-background-color: self.preedit-text != "" ? transparent : Theme.accent-soft;
+                    selection-foreground-color: Theme.text;
+                }
+                if box.text == "" && box.preedit-text == "": Text {
+                    x: 12px;
+                    y: 8px;
+                    text: "粘贴 Cookie，比如 a=1; b=2; …";
+                    font-size: 12px;
+                    color: Theme.muted;
+                }
+            }
+            if Prefs.cookie-error != "": Text { text: Prefs.cookie-error; font-size: 12px; color: Theme.live; wrap: word-wrap; }
+            Text {
+                text: "Cookie 相当于你的登录状态，只保存在这台电脑上，不会通过设备同步发送。";
+                font-size: 11px;
+                color: Theme.muted;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+                Chip { label: "取消"; clicked => { Prefs.cookie-site = ""; } }
+                PrimaryButton { label: "保存"; enabled: box.text != ""; clicked => { Prefs.cookie-save(box.text); } }
+            }
+        }
+    }
+}

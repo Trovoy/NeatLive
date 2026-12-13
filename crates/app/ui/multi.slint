@@ -1,0 +1,222 @@
+import { Theme, Icons } from "theme.slint";
+import { DragArea, CaptionButtons, CaptionButton, Chrome } from "chrome.slint";
+import { Prefs } from "prefs.slint";
+import { Icon, IconButton, Chip, Appear } from "components.slint";
+
+export struct MultiTile {
+    id: int,
+    site-name: string,
+    name: string,
+    title: string,
+    info: string,
+    message: string,
+    busy: bool,
+    playing: bool,
+    muted: bool,
+}
+
+// One cell of the wall. While video plays the cell is transparent and mpv's
+// frame shows through from underneath; the labels and buttons sit above it.
+component Tile inherits Rectangle {
+    in property <MultiTile> tile;
+    callback refresh();
+    callback toggle-mute();
+    callback open-single();
+    callback remove();
+    background: root.tile.playing ? transparent : #000000;
+    clip: true;
+    ta := TouchArea {
+        double-clicked => { root.open-single(); }
+        property <bool> show: self.has-hover || !root.tile.playing;
+        // Name and title along the top.
+        Rectangle {
+            y: 0;
+            height: 44px;
+            background: @linear-gradient(180deg, #000000B0 0%, #00000000 100%);
+            opacity: parent.show ? 1 : 0;
+            animate opacity { duration: 160ms; }
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-bottom: 8px;
+                spacing: 8px;
+                alignment: start;
+                Rectangle {
+                    width: site-t.preferred-width + 12px;
+                    Rectangle {
+                        height: 18px;
+                        border-radius: 5px;
+                        background: #FFFFFF26;
+                        site-t := Text { text: root.tile.site-name; font-size: 11px; color: #FFFFFFD0; }
+                    }
+                }
+                Text { text: root.tile.name; font-size: 13px; font-weight: 600; color: #FFFFFF; vertical-alignment: center; }
+                Text {
+                    text: root.tile.title;
+                    font-size: 12px;
+                    color: #FFFFFFA0;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+            }
+        }
+        // Status while connecting, offline or failed.
+        if !root.tile.playing: Appear {
+            Text {
+                text: root.tile.busy ? root.tile.message + " …" : root.tile.message;
+                font-size: 13px;
+                color: #FFFFFFB0;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+                width: min(parent.width - 40px, 320px);
+            }
+        }
+        // Quality / line and the controls along the bottom.
+        Rectangle {
+            y: parent.height - self.height;
+            height: 52px;
+            background: @linear-gradient(0deg, #000000B0 0%, #00000000 100%);
+            opacity: ta.has-hover ? 1 : 0;
+            visible: self.opacity > 0.01;
+            animate opacity { duration: 160ms; }
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 6px;
+                // Exactly the buttons tall (52 - 12 - 4 = 36), so the label centres on them;
+                // taller, the buttons sit at the top and the label below their middle.
+                padding-top: 12px;
+                padding-bottom: 4px;
+                spacing: 2px;
+                Text {
+                    text: root.tile.info;
+                    font-size: 12px;
+                    color: #FFFFFFA0;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                IconButton { on-dark: true; icon: Icons.refresh; tooltip: "刷新"; clicked => { root.refresh(); } }
+                IconButton {
+                    on-dark: true;
+                    icon: Icons.volume;
+                    overlay-icon: root.tile.muted ? Icons.slash : "";
+                    tooltip: root.tile.muted ? "打开声音" : "静音";
+                    clicked => { root.toggle-mute(); }
+                }
+                IconButton { on-dark: true; icon: Icons.fullscreen; tooltip: "单独观看"; clicked => { root.open-single(); } }
+                IconButton { on-dark: true; icon: Icons.close; tooltip: "关闭这一路"; clicked => { root.remove(); } }
+            }
+        }
+        // Which cell has sound, visible without hovering.
+        if !root.tile.muted && !ta.has-hover: Appear {
+            x: parent.width - self.width - 10px;
+            y: parent.height - self.height - 10px;
+            width: 28px;
+            height: 28px;
+            border-radius: 8px;
+            background: #00000080;
+            Icon { d: Icons.volume; size: 16px; color: #FFFFFF; }
+        }
+    }
+}
+
+export component MultiPage inherits Rectangle {
+    in property <[MultiTile]> tiles;
+    out property <length> gap: [0px, 4px, 10px][Prefs.multi-gap];
+    // Columns that give each 16:9 picture the most room in this window size.
+    property <int> n: max(1, root.tiles.length);
+    property <float> fit1: self.fit(1);
+    property <float> fit2: root.n >= 2 ? self.fit(2) : 0;
+    property <float> fit3: root.n >= 3 ? self.fit(3) : 0;
+    property <float> fit4: root.n >= 5 ? self.fit(4) : 0;
+    out property <int> cols: self.fit4 > max(self.fit1, self.fit2, self.fit3) ? 4
+        : self.fit3 > max(self.fit1, self.fit2) ? 3
+        : self.fit2 > self.fit1 ? 2 : 1;
+    out property <int> rows: ceil(root.n / root.cols);
+    pure function fit(c: int) -> float {
+        let r = ceil(root.n / c);
+        let w = (grid.width - root.gap * (c - 1)) / c;
+        let h = (grid.height - root.gap * (r - 1)) / r;
+        min(w / 16px, h / 9px)
+    }
+    // Where the grid is, so each player can draw into its own cell.
+    out property <length> area-x: grid.absolute-position.x;
+    out property <length> area-y: grid.absolute-position.y;
+    out property <length> area-width: grid.width;
+    out property <length> area-height: grid.height;
+    callback back();
+    callback refresh-all();
+    callback refresh(int);
+    callback toggle-mute(int);
+    callback open-single(int);
+    callback remove(int);
+    VerticalLayout {
+        // A title bar like the live room's: back flush in the left corner, the
+        // window buttons flush in the right one, all the full bar height.
+        Rectangle {
+            height: 40px;
+            background: Theme.bg;
+            DragArea { }
+            HorizontalLayout {
+                padding-left: 0px;
+                padding-right: 0px;
+                spacing: 10px;
+                CaptionButton {
+                    d: Icons.arrow-left;
+                    tip-start: true;
+                    tooltip: "返回";
+                    corner-left: Chrome.maximized ? 0px : 8px;
+                    clicked => { root.back(); }
+                }
+                Text { text: "同时观看"; font-size: 15px; font-weight: Theme.w-strong; color: Theme.text; vertical-alignment: center; }
+                Text {
+                    text: root.tiles.length + " 个直播间 · 双击画面单独观看";
+                    font-size: 13px;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                CaptionButtons {
+                    button-height: 40px;
+                    CaptionButton { d: Icons.refresh; tooltip: "全部刷新"; clicked => { root.refresh-all(); } }
+                }
+            }
+        }
+        grid := Rectangle {
+            vertical-stretch: 1;
+            property <length> cw: (self.width - root.gap * (root.cols - 1)) / root.cols;
+            property <length> ch: (self.height - root.gap * (root.rows - 1)) / root.rows;
+            // The window is see-through here; paint the gaps and unused cells.
+            for i in root.cols - 1: Rectangle {
+                x: (i + 1) * grid.cw + i * root.gap;
+                width: root.gap;
+                background: Theme.player-bg;
+            }
+            for i in root.rows - 1: Rectangle {
+                y: (i + 1) * grid.ch + i * root.gap;
+                height: root.gap;
+                background: Theme.player-bg;
+            }
+            for i in root.rows * root.cols - root.tiles.length: Rectangle {
+                property <int> n: root.tiles.length + i;
+                x: mod(self.n, root.cols) * (grid.cw + root.gap);
+                y: floor(self.n / root.cols) * (grid.ch + root.gap);
+                width: grid.cw;
+                height: grid.ch;
+                background: Theme.player-bg;
+            }
+            for t[i] in root.tiles: Tile {
+                x: mod(i, root.cols) * (grid.cw + root.gap);
+                y: floor(i / root.cols) * (grid.ch + root.gap);
+                width: grid.cw;
+                height: grid.ch;
+                tile: t;
+                refresh => { root.refresh(t.id); }
+                toggle-mute => { root.toggle-mute(t.id); }
+                open-single => { root.open-single(t.id); }
+                remove => { root.remove(t.id); }
+            }
+        }
+    }
+}

@@ -1,0 +1,12 @@
+[package]
+name = "mpv-player"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+libloading = "0.9"
+
+[dev-dependencies]
+slint = { version = "1.19", default-features = false, features = ["std", "backend-winit", "renderer-skia-opengl", "renderer-femtovg", "compat-1-2"] }

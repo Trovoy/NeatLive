@@ -1,0 +1,8 @@
+target/
+/_ref
+# libmpv (about 17 MB) is built locally by tools/build-libmpv.sh, see third_party/mpv/README.md
+/third_party/mpv/libmpv-2.dll
+/third_party/mpv/libmpv.dll.a
+node_modules/
+# Private notes for this checkout only.
+*.local.md

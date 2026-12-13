@@ -1,0 +1,42 @@
+<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8"><title>SimpleLive 图标方案</title>
+<style>
+body{margin:0;font:14px "Microsoft YaHei UI",sans-serif;background:#141416;color:#E8E8EA;padding:28px 32px}
+h1{font:700 24px Georgia,serif;margin:0 0 4px}.sub{color:#9A9AA2;margin:0 0 22px}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:18px}
+.card{background:#1E1E22;border:1px solid #2C2C31;border-radius:14px;overflow:hidden}
+.hero{display:flex}.hero div{flex:1;display:flex;justify-content:center;padding:20px 0}
+.hero .dk{background:#202024}.hero .lt{background:#F3F3F5}
+.hero img{width:120px;height:120px}
+.sizes{display:flex;align-items:flex-end;gap:14px;padding:12px 16px}
+.sizes.lt{background:#F3F3F5}
+.sizes span{font-size:11px;color:#8A8A92;display:block;text-align:center}
+.bar{display:flex;gap:6px;padding:8px 12px;background:#202020;border-top:1px solid #2C2C31}
+.bar.lt{background:#EEEEF0}
+.bar i{display:flex;width:40px;height:40px;align-items:center;justify-content:center;border-radius:4px}
+.bar i.on{background:rgba(255,255,255,.08)}.bar.lt i.on{background:rgba(0,0,0,.06)}
+.bar img{width:24px;height:24px}
+.txt{padding:12px 16px 16px}.txt b{font-size:16px}.txt p{margin:6px 0 0;color:#A8A8B0;line-height:1.55}
+.zoom{image-rendering:pixelated;width:48px;height:48px;display:block}
+</style></head><body>
+<h1>SimpleLive 图标方案</h1>
+<p class="sub">每个方案：大图（深/浅背景）、实际尺寸 48/32/24/16（24 和 16 用加粗简化版）、16px 按像素放大、任务栏模拟（深/浅）。</p>
+<div class="grid" id="g"></div>
+<script>
+const items=[
+ ["a-signal.svg","A · 直播信号","橙色底，中间播放键，两边是广播信号弧线。一眼看出是“直播”，在任务栏最醒目。缺点：信号弧线是常见的“直播”符号，辨识度一般。"],
+ ["b-danmaku.svg","B · 弹幕","深色底，橙色播放键，左边三条长短不一的线像飘过的弹幕，也有向前冲的速度感。是国内直播软件独有的元素，和别家最不容易撞。缺点：深色底在深色任务栏上边缘不明显。"],
+ ["c-ring.svg","C · 圆环 + 开播红点","沿用现在侧边栏的圆环播放标志，右上角加开播红点。和程序里的标志完全一致，红点像“正在直播”的提示。小尺寸版把红点放大了，16px 也看得到。缺点：圆环套播放键是很多播放器都在用的图形。"],
+ ["d-tv.svg","D · 小电视","带天线的电视机，里面一个播放键。轮廓最好认，透明背景符合 Windows 11 建议。缺点：B 站的标志也是小电视，容易被当成 B 站客户端。"]];
+const g=document.getElementById('g');
+for(const [f,t,d] of items){
+ const sm=f.replace(".svg","-s.svg");const s=[48,32,24,16].map(n=>`<div><img src="${n<=24?sm:f}" width=${n} height=${n}><span>${n}</span></div>`).join('');
+ const bar=c=>`<div class="bar ${c}"><i><img src="d-tv.svg" style="opacity:.0"></i><i class="on"><img src="${sm}"></i><i></i><i></i></div>`;
+ g.insertAdjacentHTML('beforeend',`<div class="card">
+ <div class="hero"><div class="dk"><img src="${f}"></div><div class="lt"><img src="${f}"></div></div>
+ <div class="sizes">${s}<div><canvas class="zoom" data-src="${sm}" width=16 height=16></canvas><span>16 放大</span></div></div>
+ <div class="sizes lt">${s}</div>
+ ${bar('')}${bar('lt')}
+ <div class="txt"><b>${t}</b><p>${d}</p></div></div>`);
+}
+document.querySelectorAll("canvas.zoom").forEach(c=>{const i=new Image();i.onload=()=>c.getContext("2d").drawImage(i,0,0,16,16);i.src=c.dataset.src;});
+</script></body></html>

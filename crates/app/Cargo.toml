@@ -1,0 +1,38 @@
+[package]
+name = "neat-live"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "NeatLive"
+path = "src/main.rs"
+
+[dependencies]
+live-core = { path = "../live-core" }
+mpv-player = { path = "../mpv-player" }
+serde = { workspace = true }
+slint = { version = "1", default-features = false, features = ["std", "backend-winit", "renderer-skia-opengl", "compat-1-2", "raw-window-handle-06"] }
+tokio = { workspace = true }
+anyhow = { workspace = true }
+serde_json = { workspace = true }
+regex = "1"
+url = "2"
+qrcode = { version = "0.14", default-features = false }
+tauri-winrt-notification = "0.7"
+rfd = { version = "0.15", default-features = false }
+# Windows schannel, the same TLS the WebSocket and mpv use: one TLS stack, not two.
+reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+raw-window-handle = "0.6"
+wry = "0.58.2"
+winit = "0.30"
+
+flate2 = "1"
+sha2 = "0.11"
+
+[build-dependencies]
+slint-build = "1"
+flate2 = "1"
+sha2 = "0.11"
+winresource = "0.1"

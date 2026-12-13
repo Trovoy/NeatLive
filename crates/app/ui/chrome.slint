@@ -1,0 +1,133 @@
+// Our own window frame: the Windows title bar is removed and the app draws
+// its own buttons; empty space along the top drags the window.
+import { Theme } from "theme.slint";
+import { Icon, IconButton , TipSource } from "components.slint";
+import { Icons } from "theme.slint";
+
+export global Chrome {
+    in property <bool> maximized;
+    // Height of the fixed top bar of the normal pages: a strip along the top
+    // for the window buttons (and dragging), then the title row under it.
+    out property <length> height: 92px;
+    out property <length> strip: 32px;
+    // Width of the three window buttons.
+    out property <length> buttons-width: 3 * 46px;
+    callback drag();
+    callback toggle-max();
+    callback minimize();
+    callback close();
+}
+
+// Empty space that moves the window; a quick second press maximizes/restores.
+// Empty title-bar space: drag to move the window, double-click to maximize.
+// The move only starts once the pointer actually travels with the button held,
+// so a plain click never leaves Windows waiting in its move loop.
+export component DragArea inherits TouchArea {
+    property <duration> last-down: -1s;
+    property <length> down-x;
+    property <length> down-y;
+    property <bool> armed;
+    pointer-event(e) => {
+        if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+            if (animation-tick() - self.last-down < 400ms) {
+                self.last-down = -1s;
+                self.armed = false;
+                Chrome.toggle-max();
+            } else {
+                self.last-down = animation-tick();
+                self.down-x = self.mouse-x;
+                self.down-y = self.mouse-y;
+                self.armed = true;
+            }
+        } else if (e.kind == PointerEventKind.up) {
+            self.armed = false;
+        }
+    }
+    moved => {
+        if (self.armed && self.pressed
+            && (abs(self.mouse-x - self.down-x) > 4px || abs(self.mouse-y - self.down-y) > 4px)) {
+            self.armed = false;
+            Chrome.drag();
+        }
+    }
+}
+
+export component CaptionButton inherits Rectangle {
+    in property <string> d;
+    in property <bool> danger;
+    // Shown under the button, right-aligned so it stays inside the window.
+    in property <string> tooltip;
+    // Round the top-right corner to follow the window's own corner.
+    in property <length> corner;
+    // The same for a button in the top-left corner (its tip then opens rightward).
+    in property <length> corner-left;
+    in property <float> icon-weight: 1.2;
+    in property <length> icon-size: 15px;
+    in property <bool> tip-start;
+    callback clicked;
+    width: 46px;
+    border-top-right-radius: root.corner;
+    border-top-left-radius: root.corner-left;
+    background: ta.pressed ? (root.danger ? #A82E2E : Theme.hover)
+        : ta.has-hover ? (root.danger ? #C73636 : Theme.hover) : transparent;
+    animate background { duration: 120ms; }
+    ta := TouchArea { clicked => { ctip.hide(); root.clicked(); } }
+    Icon {
+        d: root.d;
+        size: root.icon-size;
+        weight: root.icon-weight * 1px;
+        color: root.danger && ta.has-hover ? #FFFFFF : Theme.lite;
+    }
+    ctip := TipSource { text: root.tooltip; on: ta.has-hover; side: root.tip-start ? 1 : 4; }
+}
+
+// Sit flush in the window's top-right corner like the system's own buttons;
+// the close button's red follows the rounded window corner (8px on Windows
+// 11, square when maximized).
+export component CaptionButtons inherits HorizontalLayout {
+    in property <length> button-height: 32px;
+    height: self.button-height;
+    // Page buttons that belong in the title strip go first (Edge-style).
+    @children
+    CaptionButton { d: "M6 12 L18 12"; clicked => { Chrome.minimize(); } }
+    CaptionButton {
+        d: Chrome.maximized ? "M6 9 L15 9 L15 18 L6 18 Z M9 9 L9 6 L18 6 L18 15 L15 15" : "M6.5 6.5 L17.5 6.5 L17.5 17.5 L6.5 17.5 Z";
+        clicked => { Chrome.toggle-max(); }
+    }
+    CaptionButton { d: "M6.5 6.5 L17.5 17.5 M17.5 6.5 L6.5 17.5"; danger: true; corner: Chrome.maximized ? 0px : 8px; clicked => { Chrome.close(); } }
+}
+
+// The fixed top bar of a page: drag space, an optional back button, the title,
+// then the page's own controls. The window buttons sit in the strip above
+// (drawn over every page, see app.slint), so the row spans the full width.
+export component PageTop inherits Rectangle {
+    in property <string> title;
+    in property <bool> back;
+    in property <string> back-tip: "返回";
+    // Title weight from the type scale (Theme.w-strong).
+    in property <bool> trial: true;
+    callback back-clicked;
+    height: Chrome.height;
+    DragArea { }
+    HorizontalLayout {
+        padding-left: root.back ? 22px : 33px;
+        padding-right: 33px;
+        padding-top: Chrome.strip;
+        spacing: 14px;
+        if root.back: VerticalLayout {
+            alignment: center;
+            IconButton { icon: Icons.back; tooltip: root.back-tip; clicked => { root.back-clicked(); } }
+        }
+        Text {
+            text: root.title;
+            font-family: root.trial ? Theme.ui-font : "";
+            font-size: 25px;
+            font-weight: root.trial ? Theme.w-strong : 700;
+            letter-spacing: -0.4px;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        @children
+    }
+}

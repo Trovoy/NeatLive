@@ -1,0 +1,32 @@
+[workspace]
+resolver = "2"
+members = ["crates/live-core", "crates/app", "crates/mpv-player"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+[workspace.dependencies]
+tokio = { version = "1", features = ["full"] }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true
+# Optimise for size: the exe is about 9 MB smaller. The heavy lifting (Skia
+# drawing, mpv decoding) is C/C++ built separately and is not affected.
+opt-level = "s"
+
+# Test builds: keep our own crates quick to compile, but optimize the libraries
+# (image decoding, rendering) so the debug app feels like the real one.
+[profile.dev.package."*"]
+opt-level = 2
+
+# Slint's Skia renderer with crisper small text (see vendor/i-slint-renderer-skia,
+# draw_glyph_run): glyphs are hinted and snapped to pixels.
+[patch.crates-io]
+i-slint-renderer-skia = { path = "vendor/i-slint-renderer-skia" }

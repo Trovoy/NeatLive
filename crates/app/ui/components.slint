@@ -1,0 +1,829 @@
+import { Theme, Icons } from "theme.slint";
+import { Svg } from "svg.slint";
+
+// A 24-grid stroke icon. Paths from Icons are drawn from white SVGs tinted
+// with `color` (smoother edges than a stroked Path at small sizes), using
+// the pre-made stroke width closest to `weight` at this size. Any other
+// path falls back to a Path.
+export component Icon inherits Image {
+    in property <string> d;
+    in property <color> color: Theme.text;
+    in property <length> size: 18px;
+    in property <length> weight: 1.8px;
+    property <int> idx: Svg.index(root.d);
+    // The weight in viewbox units, then the nearest pre-made width.
+    property <float> want: root.weight / root.size * 24;
+    property <int> k: want < 1.65 ? 0 : want < 1.95 ? 1 : want < 2.25 ? 2 : want < 2.6 ? 3 : want < 3.05 ? 4 : want < 3.55 ? 5 : 6;
+    property <image> none;
+    width: root.size;
+    height: root.size;
+    image-fit: contain;
+    source: root.idx < 0 ? root.none
+        : root.k == 0 ? Svg.w0[root.idx] : root.k == 1 ? Svg.w1[root.idx] : root.k == 2 ? Svg.w2[root.idx]
+        : root.k == 3 ? Svg.w3[root.idx] : root.k == 4 ? Svg.w4[root.idx] : root.k == 5 ? Svg.w5[root.idx] : Svg.w6[root.idx];
+    colorize: root.color;
+    animate colorize { duration: 140ms; }
+    if root.idx < 0: Path {
+        width: root.size;
+        height: root.size;
+        commands: root.d;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.color;
+        stroke-width: root.weight;
+        fill: transparent;
+    }
+}
+
+// One tooltip for the whole window, drawn above everything by TipLayer in
+// app.slint: tips inside their buttons were cut off by clipping containers
+// and covered by whatever was drawn after them.
+export global Tip {
+    in-out property <string> text;
+    in-out property <bool> shown;
+    // Bumped by every show, so a button only hides the tip it showed.
+    in-out property <int> serial;
+    // The hovered thing, in window coordinates.
+    in-out property <length> ax;
+    in-out property <length> ay;
+    in-out property <length> aw;
+    in-out property <length> ah;
+    // 0 above (below near the top edge), 1 below, 2 right, 3 above from the
+    // left edge, 4 below from the right edge.
+    in-out property <int> side;
+}
+
+// Put inside a hoverable element (fills it): shows `text` while `on`.
+export component TipSource inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    in property <int> side;
+    property <int> mine: -1;
+    // Fills its parent (not in a layout), like a TouchArea.
+    public function hide() {
+        if (Tip.serial == self.mine) {
+            Tip.shown = false;
+        }
+    }
+    function show() {
+        Tip.serial += 1;
+        self.mine = Tip.serial;
+        Tip.text = self.text;
+        Tip.ax = self.absolute-position.x;
+        Tip.ay = self.absolute-position.y;
+        Tip.aw = self.width;
+        Tip.ah = self.height;
+        Tip.side = self.side;
+        Tip.shown = true;
+    }
+    changed on => {
+        if (self.on && self.text != "") {
+            self.show();
+        } else {
+            self.hide();
+        }
+    }
+    changed text => {
+        if (Tip.serial == self.mine && Tip.shown) {
+            Tip.text = self.text;
+        }
+    }
+}
+
+// Draws Tip; the last child of the window.
+export component TipLayer inherits Rectangle {
+    if Tip.shown && Tip.text != "": Rectangle {
+        property <bool> below: Tip.side == 1 || Tip.side == 4 || (Tip.side == 0 && Tip.ay < self.height + 12px);
+        property <length> want-x: Tip.side == 2 ? Tip.ax + Tip.aw + 8px
+            : Tip.side == 3 ? Tip.ax
+            : Tip.side == 4 ? Tip.ax + Tip.aw - self.width
+            : Tip.ax + (Tip.aw - self.width) / 2;
+        x: max(6px, min(self.want-x, root.width - 6px - self.width));
+        y: Tip.side == 2 ? Tip.ay + (Tip.ah - self.height) / 2
+            : self.below ? Tip.ay + Tip.ah + 6px : Tip.ay - self.height - 6px;
+        width: tip-t.preferred-width + 16px;
+        height: 26px;
+        border-radius: 6px;
+        background: #000000D9;
+        // Appear after a short hover so passing over buttons doesn't flash tips.
+        opacity: 0;
+        init => { self.opacity = 1; }
+        animate opacity { duration: 120ms; delay: 400ms; }
+        tip-t := Text { text: Tip.text; font-size: 12px; color: #FFFFFF; }
+    }
+}
+
+// A static icon drawn from a white SVG and tinted: the SVG's edges come out
+// smoother than a stroked Path at small sizes.
+export component SmoothIcon inherits Image {
+    in property <color> tint: Theme.lite;
+    in property <length> size: 20px;
+    width: root.size;
+    height: root.size;
+    colorize: root.tint;
+    image-fit: contain;
+    animate colorize { duration: 140ms; }
+}
+
+// Wraps something created on demand (an `if`) so it fades in instead of
+// popping in. Its size comes from its children.
+export component Appear inherits Rectangle {
+    opacity: 0;
+    init => { self.opacity = 1; }
+    animate opacity { duration: 180ms; easing: ease-out; }
+}
+
+// Sidebar navigation row.
+export component NavItem inherits Rectangle {
+    in property <string> icon;
+    // An SVG icon; used instead of `icon` when set.
+    in property <image> img;
+    in property <string> label;
+    // A count in a small grey pill (关注 6).
+    in property <string> badge;
+    // Grey text at the right end (a shortcut such as "Ctrl ,").
+    in property <string> hint;
+    in property <bool> active;
+    // Icon only: the label fades out and shows as a tip on the right instead.
+    in property <bool> collapsed;
+    // Width of the row when the sidebar is open. While the sidebar slides
+    // the row keeps that layout and the edge covers it, so nothing on the
+    // right slides or pops out.
+    in property <length> span;
+    callback clicked;
+    height: 41px;
+    border-radius: 8px;
+    background: root.active ? Theme.accent-soft : ta.has-hover ? Theme.hover : transparent;
+    animate background { duration: 160ms; easing: ease-out; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { nav-tip.hide(); root.clicked(); }
+    }
+    property <color> fg: root.active ? Theme.accent : ta.has-hover ? Theme.text : Theme.lite;
+    Rectangle {
+    clip: true;
+    HorizontalLayout {
+        x: 0;
+        width: max(parent.width, root.span);
+        padding-left: 13px;
+        padding-right: 11px;
+        spacing: 14px;
+        Rectangle {
+            width: 20px;
+            if root.img.width > 0: SmoothIcon { source: root.img; size: 20px; tint: root.fg; }
+            if root.img.width == 0: Icon { d: root.icon; size: 19px; weight: 1.7px; color: root.fg; }
+        }
+        // Clipped, so the label is covered by the sidebar edge as it narrows
+        // instead of spilling past it.
+        Rectangle {
+            horizontal-stretch: 1;
+            clip: true;
+            Text {
+                x: 0;
+                text: root.label;
+                vertical-alignment: center;
+                font-family: Theme.ui-font;
+                font-size: 15px;
+                font-weight: root.active ? Theme.w-strong : Theme.w-normal;
+                color: root.fg;
+                animate color { duration: 160ms; }
+                opacity: root.collapsed ? 0 : 1;
+                animate opacity { duration: 180ms; easing: ease-out; }
+            }
+        }
+        if root.badge != "": VerticalLayout {
+            alignment: center;
+            opacity: root.collapsed ? 0 : 1;
+            animate opacity { duration: 180ms; easing: ease-out; }
+            Rectangle {
+                height: 19px;
+                width: max(21px, badge-t.preferred-width + 8px);
+                border-radius: 5px;
+                background: Theme.hover;
+                badge-t := Text { text: root.badge; font-size: 12px; color: Theme.muted; }
+            }
+        }
+        // Shortcut in a small key box, like the search box's Ctrl K.
+        if root.hint != "": VerticalLayout {
+            alignment: center;
+            opacity: root.collapsed ? 0 : 1;
+            animate opacity { duration: 180ms; easing: ease-out; }
+            Rectangle {
+                width: hint-t.preferred-width + 12px;
+                height: 20px;
+                border-radius: 5px;
+                border-width: 1px;
+                border-color: Theme.border;
+                hint-t := Text { text: root.hint; font-size: 11px; color: Theme.muted; }
+            }
+        }
+    }
+    }
+    nav-tip := TipSource { text: root.label; on: root.collapsed && ta.has-hover; side: 2; }
+}
+
+// Text tab with an accent underline when selected.
+export component UnderlineTab inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+    // Off when the parent draws one shared, sliding indicator instead.
+    in property <bool> own-line: true;
+    // The selected label takes the accent colour too.
+    in property <bool> accent-text;
+    // Platform-tab type: 15px at the trial weights (off for small tab rows).
+    in property <bool> trial: true;
+    callback clicked;
+    min-height: 34px;
+    width: t.preferred-width + 4px;
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    t := Text {
+        text: root.label;
+        font-family: root.trial ? Theme.ui-font : "";
+        font-size: root.trial ? 15px : 14px;
+        font-weight: root.selected ? (root.trial ? Theme.w-strong : 700) : (root.trial ? Theme.w-normal : 400);
+        color: root.selected && root.accent-text ? Theme.accent : root.selected || ta.has-hover ? Theme.text : Theme.muted;
+        vertical-alignment: center;
+        animate color { duration: 160ms; }
+    }
+    if root.own-line: Rectangle {
+        y: parent.height - 2px;
+        height: 2px;
+        width: root.selected ? parent.width : 0px;
+        background: Theme.accent;
+        animate width { duration: 200ms; easing: ease-out; }
+    }
+}
+
+// Outlined rounded chip.
+export component Chip inherits Rectangle {
+    in property <string> label;
+    callback clicked;
+    height: 32px;
+    width: t.preferred-width + 28px;
+    border-radius: 16px;
+    border-width: 1px;
+    border-color: ta.has-hover ? Theme.accent : Theme.border;
+    background: ta.pressed ? Theme.accent-soft : transparent;
+    animate border-color, background { duration: 140ms; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    t := Text {
+        text: root.label;
+        font-size: 13px;
+        color: ta.has-hover ? Theme.text : Theme.muted;
+        animate color { duration: 140ms; }
+    }
+}
+
+// Solid accent button.
+export component PrimaryButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 34px;
+    width: t.preferred-width + 32px;
+    border-radius: 9px;
+    background: ta.pressed ? Theme.accent.darker(10%) : (ta.has-hover ? Theme.accent.brighter(8%) : Theme.accent);
+    opacity: root.enabled ? 1 : 0.45;
+    animate background, opacity { duration: 120ms; }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.clicked(); }
+    }
+    t := Text {
+        text: root.label;
+        font-size: 13px;
+        font-weight: 600;
+        color: Theme.on-accent;
+    }
+}
+
+// Square icon button. `on-dark` is for the always-dark player chrome.
+export component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> overlay-icon;
+    in property <bool> on-dark;
+    in property <bool> dimmed;
+    in property <string> tooltip;
+    // Tip on the right instead of above (for buttons at the top edge).
+    in property <bool> tip-right;
+    // Show the tip under the button (for buttons at the top of the window).
+    in property <bool> tip-below;
+    // Line the tip up with the button's left edge (buttons near a left edge).
+    in property <bool> tip-start;
+    out property <bool> hovered: ta.has-hover;
+    // Grey until hovered, like the sidebar's nav icons; 18px lands on whole pixels.
+    in property <bool> subtle;
+    callback clicked;
+    width: 36px;
+    height: 36px;
+    // On the player's floating bar (16px corners, 9px padding) the buttons
+    // use 16 - 9 = 7px so their corners run parallel to the bar's.
+    border-radius: root.on-dark ? 7px : 8px;
+    background: ta.pressed ? (on-dark ? #FFFFFF14 : Theme.hover.darker(6%))
+        : ta.has-hover ? (on-dark ? #FFFFFF1F : Theme.hover) : transparent;
+    animate background { duration: 120ms; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { tip.hide(); root.clicked(); }
+    }
+    Icon {
+        d: root.icon;
+        size: root.subtle ? 18px : 19px;
+        color: root.on-dark ? (root.dimmed ? #8F8C86 : Theme.player-text)
+            : root.subtle && !ta.has-hover ? Theme.muted : Theme.text;
+    }
+    if root.overlay-icon != "": Icon {
+        d: root.overlay-icon;
+        size: 19px;
+        weight: 2.2px;
+        color: #8F8C86;
+    }
+    tip := TipSource {
+        text: root.tooltip;
+        on: ta.has-hover;
+        side: root.tip-right ? 2 : root.tip-below ? 1 : root.tip-start ? 3 : 0;
+    }
+}
+
+// Borderless text button with a small chevron, for the player bar.
+export component GhostButton inherits Rectangle {
+    in property <string> label;
+    callback clicked;
+    height: 37px;
+    width: row.preferred-width;
+    border-radius: 7px;
+    background: ta.pressed ? #FFFFFF14 : (ta.has-hover ? #FFFFFF1F : transparent);
+    animate background { duration: 120ms; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    row := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 8px;
+        spacing: 6px;
+        Text {
+            text: root.label;
+            font-size: 14px;
+            font-weight: Theme.w-strong;
+            vertical-alignment: center;
+            color: #FFFFFF;
+            animate color { duration: 120ms; }
+        }
+        Rectangle {
+            width: 14px;
+            Icon {
+                d: Icons.chevron-down;
+                size: 13px;
+                weight: 2px;
+                color: #FFFFFFB3;
+            }
+        }
+    }
+}
+
+// One row in a popover menu: medium weight + trailing check when selected.
+export component MenuItem inherits Rectangle {
+    in property <string> label;
+    // Optional grey text at the right end, before the check mark.
+    in property <string> hint;
+    in property <bool> selected;
+    callback clicked;
+    height: 32px;
+    border-radius: 7px;
+    background: ta.pressed ? Theme.hover.darker(6%) : (ta.has-hover ? Theme.hover : transparent);
+    animate background { duration: 100ms; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        Text {
+            text: root.label;
+            font-size: 13px;
+            font-weight: root.selected ? Theme.w-strong : Theme.w-normal;
+            color: Theme.text;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        if root.hint != "": Text {
+            text: root.hint;
+            font-size: 12px;
+            color: Theme.muted;
+            vertical-alignment: center;
+        }
+        if root.hint != "": Rectangle { width: 8px; }
+        Rectangle {
+            width: 14px;
+            if root.selected: Icon {
+                d: Icons.check;
+                size: 14px;
+                weight: 2.6px;
+                color: Theme.accent;
+            }
+        }
+    }
+}
+
+// The surface every popover sits on.
+// Menus inside keep 6px from the edge, so their rows use 13 - 6 = 7px corners.
+// A surface lit from above: the rim is a 1px ring of gradient (bright top,
+// faint sides), and the face has a soft sheen from the top-left. Children go
+// on the face, which is 1px inside, with corners 1px smaller.
+export component LitSurface inherits Rectangle {
+    in property <color> fill: Theme.panel;
+    in property <length> radius: 13px;
+    in property <color> rim-top: Theme.rim-top;
+    in property <color> rim-bottom: Theme.rim-bottom;
+    border-radius: root.radius;
+    background: @linear-gradient(180deg, root.rim-top 0%, root.rim-bottom 45%, root.rim-bottom 100%);
+    VerticalLayout {
+    padding: 1px;
+    face := Rectangle {
+        border-radius: max(0px, root.radius - 1px);
+        background: root.fill;
+        Rectangle {
+            border-radius: parent.border-radius;
+            background: @linear-gradient(160deg, Theme.sheen 0%, Theme.sheen.transparentize(1) 55%);
+        }
+        @children
+    }
+    }
+}
+
+export component PopoverSurface inherits LitSurface {
+    fill: Theme.raised;
+    radius: 13px;
+    drop-shadow-blur: 28px;
+    drop-shadow-offset-y: 10px;
+    drop-shadow-color: #00000059;
+}
+
+// A panel hanging from a button that unfolds when opened and folds away when
+// closed. Put it next to the button with x/y set to the button's; give the
+// button's size and the panel's size. Clicking outside closes it.
+export component Dropdown {
+    in property <length> anchor-width;
+    in property <length> anchor-height;
+    in property <length> panel-width;
+    in property <length> panel-height;
+    // Right edges line up (otherwise left edges); open above the button.
+    in property <bool> align-right;
+    in property <bool> up;
+    out property <bool> is-open;
+    property <bool> unfold;
+    // Sits at the top-left corner of whatever holds it (not centred).
+    x: 0px;
+    y: 0px;
+    width: 0px;
+    height: 0px;
+
+    public function open() {
+        root.unfold = false;
+        root.is-open = true;
+        closer.running = false;
+        pop.show();
+        kick.running = true;
+    }
+    public function close() {
+        if (!root.is-open) { return; }
+        root.unfold = false;
+        root.is-open = false;
+        kick.running = false;
+        closer.running = true;
+    }
+    public function toggle() {
+        if (root.is-open) { root.close(); } else { root.open(); }
+    }
+
+    // One frame after the panel exists, so the unfold animates.
+    kick := Timer {
+        interval: 16ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.unfold = true;
+        }
+    }
+    // Removes the panel once it has folded away.
+    closer := Timer {
+        interval: 170ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            pop.close();
+        }
+    }
+
+    pop := PopupWindow {
+        close-policy: no-auto-close;
+        // Covers the whole window: a click anywhere outside the panel closes it.
+        x: -root.absolute-position.x;
+        y: -root.absolute-position.y;
+        width: Theme.win-w;
+        height: Theme.win-h;
+        TouchArea {
+            clicked => { root.close(); }
+            scroll-event(e) => {
+                root.close();
+                accept
+            }
+        }
+        FocusScope {
+            init => { self.focus(); }
+            key-pressed(e) => {
+                if (e.text == Key.Escape) {
+                    root.close();
+                    return accept;
+                }
+                reject
+            }
+        }
+        surface := PopoverSurface {
+            property <length> ax: root.absolute-position.x;
+            property <length> ay: root.absolute-position.y;
+            property <length> px: root.align-right ? self.ax + root.anchor-width - root.panel-width : self.ax;
+            x: max(6px, min(self.px, Theme.win-w - root.panel-width - 6px));
+            // Stays attached to the button; only the height and opacity animate.
+            y: root.up ? self.ay - 8px - self.height : self.ay + root.anchor-height + 6px;
+            width: root.panel-width;
+            height: root.unfold ? root.panel-height : min(root.panel-height, 40px);
+            opacity: root.unfold ? 1 : 0;
+            clip: true;
+            animate height { duration: 190ms; easing: cubic-bezier(0.2, 0.85, 0.3, 1); }
+            animate opacity { duration: 150ms; easing: ease-out; }
+            TouchArea { }
+            Rectangle {
+                width: root.panel-width;
+                height: root.panel-height;
+                y: root.up ? parent.height - root.panel-height : 0px;
+                @children
+            }
+        }
+    }
+}
+
+// A row of underline tabs sharing one indicator that slides to the selection.
+export component TabRow inherits Rectangle {
+    in property <[string]> labels;
+    in property <int> index;
+    in property <length> gap: 20px;
+    in property <bool> accent-text;
+    in property <bool> trial: true;
+    callback selected(int);
+    property <length> ind-x;
+    property <length> ind-w;
+    width: row.preferred-width;
+    height: 34px;
+    row := HorizontalLayout {
+        spacing: root.gap;
+        for l[i] in root.labels: UnderlineTab {
+            label: l;
+            selected: i == root.index;
+            own-line: false;
+            trial: root.trial;
+            accent-text: root.accent-text;
+            clicked => { root.selected(i); }
+            init => { if (self.selected) { root.ind-x = self.x; root.ind-w = self.width; } }
+            changed selected => { if (self.selected) { root.ind-x = self.x; root.ind-w = self.width; } }
+            changed x => { if (self.selected) { root.ind-x = self.x; } }
+            changed width => { if (self.selected) { root.ind-w = self.width; } }
+        }
+    }
+    if root.index >= 0 && root.index < root.labels.length: Rectangle {
+        x: root.ind-x;
+        y: parent.height - 2.5px;
+        width: root.ind-w;
+        height: 2.5px;
+        border-radius: 1.25px;
+        background: Theme.accent;
+        animate x, width { duration: 220ms; easing: ease-out; }
+    }
+}
+
+// On/off toggle. Knob 3px inside the track: 10.5 - 3 = 7.5px corners.
+export component Switch inherits Rectangle {
+    in-out property <bool> checked;
+    callback toggled(bool);
+    width: 37px;
+    height: 21px;
+    border-radius: 10.5px;
+    background: checked ? Theme.accent
+        : ta.has-hover ? #595A62.mix(#C9CAD0, Theme.mix) : #4A4B52.mix(#D9DADF, Theme.mix);
+    animate background { duration: 160ms; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+    Rectangle {
+        x: root.checked ? parent.width - self.width - 3px : 3px;
+        y: 3px;
+        width: 15px;
+        height: 15px;
+        border-radius: 7.5px;
+        background: #FFFFFF;
+        drop-shadow-blur: 3px;
+        drop-shadow-color: #00000033;
+        animate x { duration: 160ms; easing: ease-out; }
+    }
+}
+
+// Compact dropdown: shows the current option, opens a menu right below it.
+export component Select inherits Rectangle {
+    in property <[string]> options;
+    in-out property <int> value;
+    callback changed(int);
+    width: max(112px, lbl.preferred-width + 46px);
+    height: 33px;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: ta.has-hover ? Theme.accent : Theme.border;
+    background: Theme.raised;
+    animate border-color { duration: 120ms; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { dd.toggle(); }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        spacing: 8px;
+        lbl := Text {
+            text: root.value >= 0 && root.value < root.options.length ? root.options[root.value] : "";
+            font-size: 13px;
+            color: Theme.text;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        Rectangle {
+            width: 14px;
+            Icon {
+                d: Icons.chevron-down;
+                size: 14px;
+                weight: 2px;
+                color: Theme.muted;
+                transform-rotation: dd.is-open ? 180deg : 0deg;
+                animate transform-rotation { duration: 180ms; easing: ease-out; }
+            }
+        }
+    }
+    dd := Dropdown {
+        anchor-width: root.width;
+        anchor-height: root.height;
+        panel-width: max(root.width, 140px);
+        panel-height: 12px + root.options.length * 32px;
+        align-right: true;
+        VerticalLayout {
+            padding: 6px;
+            for o[i] in root.options: MenuItem {
+                label: o;
+                selected: i == root.value;
+                clicked => {
+                    root.value = i;
+                    root.changed(i);
+                    dd.close();
+                }
+            }
+        }
+    }
+}
+
+// Single-line text field with a placeholder; Enter submits.
+export component TextField inherits Rectangle {
+    in property <string> placeholder;
+    in property <InputType> input-type: InputType.text;
+    in-out property <string> text <=> input.text;
+    callback accepted(string);
+    callback edited(string);
+    height: 34px;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent : Theme.border;
+    background: Theme.raised;
+    animate border-color { duration: 120ms; }
+    public function clear() { input.text = ""; }
+    Rectangle {
+        x: 12px;
+        width: parent.width - 24px;
+        input := TextInput {
+            width: parent.width;
+            vertical-alignment: center;
+            font-size: 13px;
+            color: Theme.text;
+            // While an IME is composing, Slint draws the pinyin as a selection: keep it plain.
+            selection-background-color: self.preedit-text != "" ? transparent : Theme.accent-soft;
+            selection-foreground-color: Theme.text;
+            single-line: true;
+            input-type: root.input-type;
+            accepted => { root.accepted(self.text); }
+            edited => { root.edited(self.text); }
+        }
+        if input.text == "" && input.preedit-text == "": Text {
+            x: 0;
+            width: parent.width;
+            text: root.placeholder;
+            font-size: 13px;
+            color: Theme.muted;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+
+// Stepless slider: drag, click anywhere on the track, or scroll over it.
+// The value shows on the right of the label; under the track, labels for
+// the low end, middle and high end (click one to jump there).
+export component ValueSlider inherits VerticalLayout {
+    in property <string> label;
+    in property <string> display;
+    in property <int> minimum: 0;
+    in property <int> maximum: 100;
+    // Values snap to multiples of this (from the minimum).
+    in property <int> step: 1;
+    // How far one notch of the mouse wheel moves it.
+    in property <int> wheel-step: 5;
+    // Labels at evenly spaced values from minimum to maximum (or none).
+    in property <[string]> marks;
+    in-out property <int> value;
+    callback edited(int);
+    spacing: 8px;
+    function set(v: int) {
+        let snapped = root.minimum + round((v - root.minimum) / root.step) * root.step;
+        let c = max(root.minimum, min(root.maximum, snapped));
+        if (c != root.value) {
+            root.value = c;
+            root.edited(c);
+        }
+    }
+    if root.label != "": HorizontalLayout {
+        Text { text: root.label; font-size: 13px; color: Theme.lite; horizontal-stretch: 1; vertical-alignment: center; }
+        Text { text: root.display; font-size: 13px; font-weight: Theme.w-strong; color: Theme.accent; vertical-alignment: center; }
+    }
+    track := Rectangle {
+        height: 18px;
+        property <float> frac: (root.value - root.minimum) / max(1, root.maximum - root.minimum);
+        property <length> knob-x: (self.width - 16px) * self.frac;
+        Rectangle { y: 7px; height: 4px; border-radius: 2px; background: Theme.border.with-alpha(0.14); }
+        Rectangle { x: 0; y: 7px; width: track.knob-x + 8px; height: 4px; border-radius: 2px; background: Theme.accent; }
+        Rectangle {
+            x: track.knob-x;
+            y: 1px;
+            width: 16px;
+            height: 16px;
+            border-radius: 8px;
+            background: Theme.text;
+            border-width: ta.has-hover || ta.pressed ? 3px : 0px;
+            border-color: Theme.accent;
+            animate border-width { duration: 120ms; }
+        }
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            function set-from(px: length) {
+                root.set(round(root.minimum + (px - 8px) / max(1px, track.width - 16px) * (root.maximum - root.minimum)));
+            }
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                    self.set-from(self.mouse-x);
+                }
+            }
+            moved => { if (self.pressed) { self.set-from(self.mouse-x); } }
+            scroll-event(e) => {
+                root.set(root.value + (e.delta-y > 0 ? root.wheel-step : -root.wheel-step));
+                accept
+            }
+        }
+    }
+    // Labels spread evenly from the low end to the high end: the first flush
+    // left, the last flush right, the others centred on their spot on the
+    // track. Click one to jump to its value.
+    if root.marks.length > 1: Rectangle {
+        height: 16px;
+        for m[i] in root.marks: Rectangle {
+            property <float> f: i / (root.marks.length - 1);
+            property <int> at: round(root.minimum + (root.maximum - root.minimum) * self.f);
+            width: mt.preferred-width;
+            x: i == 0 ? 0px : i == root.marks.length - 1 ? parent.width - self.width : 8px + (parent.width - 16px) * self.f - self.width / 2;
+            mta := TouchArea { mouse-cursor: pointer; clicked => { root.set(parent.at); } }
+            mt := Text {
+                text: m;
+                font-size: 11px;
+                color: parent.at == root.value ? Theme.accent : mta.has-hover ? Theme.lite : Theme.dim;
+            }
+        }
+    }
+}

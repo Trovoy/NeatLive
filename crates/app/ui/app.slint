@@ -1,0 +1,993 @@
+﻿import { Theme, Icons } from "theme.slint";
+import { Icon, NavItem, IconButton, PrimaryButton, Appear, TextField , TipSource, TipLayer, Tip } from "components.slint";
+import { HomePage, RoomItem, HomeCat, Hero, Motion } from "home.slint";
+import { RoomPage, ChatMsg, DanmakuItem, ScItem } from "room.slint";
+import { FollowPage, HistoryPage, AnchorItem, Avatar } from "library.slint";
+import { CategoryPage, SubCat } from "category.slint";
+import { SettingsPage, CookieDialog } from "settings.slint";
+import { TvPage } from "tv.slint";
+import { MultiPage, MultiTile } from "multi.slint";
+import { Prefs, SyncDevice, SiteRow } from "prefs.slint";
+import { Chrome, CaptionButtons, DragArea } from "chrome.slint";
+import { CloseAsk, SyncAsk } from "close-ask.slint";
+import { TrayMenu } from "tray-menu.slint";
+
+export { TrayMenu }
+export { Tip, Motion, Chrome, Theme, Prefs, RoomItem, ChatMsg, DanmakuItem, AnchorItem, SubCat, ScItem, MultiTile, SyncDevice, SiteRow }
+
+// Clock for the live bars. A timer moves it about 60 times a second while
+// bars are on screen (not every display refresh), so they glide without
+// keeping the whole window redrawing at 240 Hz.
+global LiveBeat {
+    in-out property <int> ms;
+}
+
+// Three short bars beside an anchor who is live, bobbing like a level meter.
+// Each bar mixes two waves at unrelated speeds, so the motion never visibly
+// loops back to a start.
+component LiveBars inherits HorizontalLayout {
+    // Rows start at different points so they don't all move together.
+    in property <float> phase;
+    property <float> s: LiveBeat.ms / 1000 + root.phase;
+    spacing: 2px;
+    // Only as wide as the bars, so the name gets the rest of the row.
+    width: 3 * 2.5px + 2 * 2px;
+    horizontal-stretch: 0;
+    for i in 3: VerticalLayout {
+        alignment: center;
+        Rectangle {
+            property <float> f1: [5.3, 7.1, 6.2][i];
+            property <float> f2: [8.9, 4.3, 11.7][i];
+            property <float> p: [0, 2.1, 4.4][i];
+            property <float> wave: 0.5 + 0.3 * sin((root.s * self.f1 + self.p) * 1rad) + 0.2 * sin((root.s * self.f2 + self.p * 1.7) * 1rad);
+            width: 2.5px;
+            height: 4px + 9px * self.wave;
+            border-radius: 1.25px;
+            background: Theme.accent;
+        }
+    }
+}
+
+// A followed anchor who is live, in the sidebar.
+component LiveRow inherits Rectangle {
+    in property <AnchorItem> item;
+    in property <bool> collapsed;
+    callback clicked;
+    height: 46px;
+    border-radius: 8px;
+    background: ta.has-hover ? Theme.hover : transparent;
+    animate background { duration: 140ms; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { live-tip.hide(); root.clicked(); } }
+    // Keeps its open-sidebar layout while the sidebar slides (see NavItem.span).
+    Rectangle {
+    clip: true;
+    HorizontalLayout {
+        x: 0;
+        width: max(parent.width, 188px);
+        padding-left: 9.5px;
+        padding-right: 12px;
+        spacing: 11px;
+        VerticalLayout { alignment: center; Avatar { item: root.item; size: 27px; } }
+        Rectangle {
+            horizontal-stretch: 1;
+            clip: true;
+            Text {
+                x: 0;
+                text: root.item.user-name;
+                font-size: 13.5px;
+                color: ta.has-hover ? Theme.text : Theme.text.transparentize(0.1);
+                vertical-alignment: center;
+                overflow: elide;
+                width: parent.width;
+                opacity: root.collapsed ? 0 : 1;
+                animate opacity { duration: 180ms; easing: ease-out; }
+            }
+        }
+        LiveBars {
+            phase: root.item.user-name.character-count * 0.37;
+            opacity: root.collapsed ? 0 : 1;
+            animate opacity { duration: 180ms; easing: ease-out; }
+        }
+    }
+    }
+    live-tip := TipSource { text: root.item.user-name + " 正在直播"; on: root.collapsed && ta.has-hover; side: 2; }
+}
+
+component SideLine inherits Rectangle {
+    height: 1px;
+    Rectangle { x: 9px; width: parent.width - 18px; height: 1px; background: Theme.border; }
+}
+
+// Settings sections, in the order of the settings sidebar.
+export global SettingsNav {
+    out property <[string]> labels: ["外观与窗口", "账号与平台", "播放设置", "弹幕与聊天", "多画面", "关注与提醒", "快捷键", "数据与同步", "关于 NeatLive"];
+}
+
+component SettingsSide inherits VerticalLayout {
+    callback back();
+    property <[string]> icons: [Icons.palette, Icons.user, Icons.display, Icons.chat, Icons.tiles, Icons.heart, Icons.keys, Icons.data, Icons.info];
+    padding-left: 13px;
+    padding-right: 13px;
+    padding-bottom: 14px;
+    spacing: 2px;
+    // Same height as the brand row and page titles, so "设置" centres on
+    // the same line as the page title beside it.
+    Rectangle {
+        height: Chrome.height;
+        DragArea { }
+        HorizontalLayout {
+            padding-top: Chrome.strip;
+            padding-left: 6px;
+            spacing: 8px;
+            VerticalLayout { alignment: center; IconButton { icon: Icons.arrow-left; tooltip: "返回"; clicked => { root.back(); } } }
+            Text { text: "设置"; font-size: 19px; font-weight: Theme.w-strong; color: Theme.text; vertical-alignment: center; }
+        }
+    }
+    Rectangle {
+        height: 35px;
+        border-radius: 10px;
+        // Quiet until used, like the search on the home page.
+        property <bool> lit: find.has-focus || find.text != "";
+        background: self.lit ? Theme.hover : find-ta.has-hover ? Theme.hover.transparentize(0.3) : Theme.hover.transparentize(0.55);
+        border-width: 1px;
+        border-color: find.has-focus ? Theme.accent : self.lit ? Theme.border : transparent;
+        animate border-color, background { duration: 120ms; }
+        find-ta := TouchArea { mouse-cursor: text; clicked => { find.focus(); } }
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 9px;
+            VerticalLayout { alignment: center; Icon { d: Icons.search; size: 16px; color: Theme.muted; } }
+            Rectangle {
+                horizontal-stretch: 1;
+                find := TextInput {
+                    width: parent.width;
+                    vertical-alignment: center;
+                    font-size: 13px;
+                    color: Theme.text;
+                    single-line: true;
+                    selection-background-color: self.preedit-text != "" ? transparent : Theme.accent-soft;
+                    selection-foreground-color: Theme.text;
+                    edited => { Prefs.settings-search(self.text); }
+                }
+                if find.text == "" && find.preedit-text == "": Text {
+                    x: 0;
+                    text: "搜索设置";
+                    font-size: 13px;
+                    color: Theme.dim;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+    for label[i] in SettingsNav.labels: VerticalLayout {
+        property <bool> shown: Prefs.settings-hits[i];
+        // In line with the item icons, like 正在直播 in the main sidebar.
+        if (i == 0 || i == 2 || i == 7) && shown: HorizontalLayout {
+            padding-left: 12px;
+            Text {
+                height: 49px;
+                text: i == 0 ? "基础" : i == 2 ? "观看体验" : "其他";
+                font-size: 12px;
+                color: Theme.muted;
+                letter-spacing: 0.5px;
+                vertical-alignment: bottom;
+            }
+        }
+        if (i == 0 || i == 2 || i == 7) && shown: Rectangle { height: 5px; }
+        if shown: NavItem {
+            icon: root.icons[i];
+            label: label;
+            active: Prefs.settings-page == i;
+            clicked => { Prefs.settings-page = i; }
+        }
+    }
+    Rectangle { vertical-stretch: 1; }
+    NavItem { icon: Icons.home; label: "返回首页"; clicked => { root.back(); } }
+}
+
+component Sidebar inherits Rectangle {
+    in-out property <int> nav;
+    in property <[AnchorItem]> live;
+    callback open-live(string, string);
+    callback settings-back();
+    property <bool> settings: root.nav == 4;
+    property <bool> c: Prefs.sidebar-collapsed && !root.settings;
+    changed c => { Motion.hold = true; glide-end.running = false; glide-end.running = true; }
+    glide-end := Timer { interval: 230ms; running: false; triggered => { self.running = false; Motion.hold = false; } }
+    width: c ? 72px : 214px;
+    animate width { duration: 220ms; easing: cubic-bezier(0.3, 0, 0.2, 1); }
+    clip: false;
+    background: Theme.side;
+    Rectangle { x: parent.width - 1px; width: 1px; background: Theme.border.transparentize(0.6); }
+    if root.settings: SettingsSide {
+        back => { root.settings-back(); }
+    }
+    if !root.settings: VerticalLayout {
+        padding-left: 13px;
+        padding-right: 13px;
+        padding-bottom: 14px;
+        spacing: 4px;
+        // Brand: logo and name fade as the panel narrows; the fold button
+        // slides to the middle.
+        Rectangle {
+            // Level with the page titles: under the window-button strip.
+            height: Chrome.height - 6px;
+            DragArea { }
+            // The logo sits at the same spot open or folded (folded, the
+            // 46px column centres it 1px from where it is when open), so
+            // nothing jumps under the mouse.
+            Image {
+                x: 9px;
+                y: Chrome.strip + (Chrome.height - Chrome.strip - self.height) / 2;
+                width: 28px;
+                height: 28px;
+                source: @image-url("../assets/logo.svg");
+                opacity: root.c && unfold.hovered ? 0 : 1;
+                animate opacity { duration: 120ms; }
+            }
+            Text {
+                x: 9px + 28px + 10px;
+                // 1px up so the letters centre on the logo and the fold icon.
+                y: Chrome.strip - 1px;
+                height: Chrome.height - Chrome.strip;
+                text: "NeatLive";
+                font-family: Theme.display;
+                font-size: 20px;
+                font-weight: Theme.w-strong;
+                // Only slightly tightened: more and the t and L touch and the last e gets clipped.
+                letter-spacing: -0.2px;
+                // A little room past the last letter so nothing at its edge is cut off.
+                width: self.preferred-width + 4px;
+                color: Theme.text;
+                vertical-alignment: center;
+                opacity: root.c ? 0 : 1;
+                animate opacity { duration: 140ms; easing: ease-out; }
+            }
+            // Fold: at the right, fades with the name.
+            if !root.c: IconButton {
+                // The icon's right edge in line with the count badges below.
+                x: parent.width - self.width - 1px;
+                y: Chrome.strip + (Chrome.height - Chrome.strip - self.height) / 2;
+                icon: Icons.sidebar;
+                subtle: true;
+                tip-below: true;
+                tooltip: "收起侧边栏";
+                // Wait for the panel to open before showing up beside the name.
+                opacity: 0;
+                init => { self.opacity = 1; }
+                animate opacity { duration: 160ms; delay: 170ms; easing: ease-out; }
+                clicked => { Prefs.sidebar-collapsed = true; }
+            }
+            // Unfold: hovering the logo turns it into the button.
+            unfold := IconButton {
+                visible: root.c;
+                x: 5px;
+                y: Chrome.strip + (Chrome.height - Chrome.strip - self.height) / 2;
+                icon: Icons.sidebar;
+                subtle: true;
+                tip-right: true;
+                tooltip: "展开侧边栏";
+                opacity: self.hovered ? 1 : 0;
+                animate opacity { duration: 120ms; }
+                clicked => { Prefs.sidebar-collapsed = false; }
+            }
+        }
+        NavItem { icon: Icons.home; img: @image-url("../assets/icons/home.svg"); label: "首页"; collapsed: root.c; span: 188px; active: root.nav == 0; clicked => { root.nav = 0; } }
+        NavItem { icon: Icons.heart; img: @image-url("../assets/icons/heart.svg"); label: "关注"; badge: root.live.length > 0 ? root.live.length : ""; collapsed: root.c; span: 188px; active: root.nav == 1; clicked => { root.nav = 1; } }
+        NavItem { icon: Icons.grid; img: @image-url("../assets/icons/grid.svg"); label: "分类"; collapsed: root.c; span: 188px; active: root.nav == 2; clicked => { root.nav = 2; } }
+        NavItem { icon: Icons.clock; img: @image-url("../assets/icons/clock.svg"); label: "历史"; collapsed: root.c; span: 188px; active: root.nav == 3; clicked => { root.nav = 3; } }
+        NavItem { icon: Icons.tv; img: @image-url("../assets/icons/tv.svg"); label: "电视"; collapsed: root.c; span: 188px; active: root.nav == 5; clicked => { root.nav = 5; } }
+        if root.live.length > 0: VerticalLayout {
+            spacing: 0px;
+            SideLine { }
+            // Collapsed, the title gives its height back so the faces sit
+            // right under the line.
+            Rectangle { height: root.c ? 10px : 18px; animate height { duration: 200ms; easing: ease-out; } }
+            // 正在直播 N  ⌄ (folds the list)
+            Rectangle {
+                height: root.c ? 0px : 26px;
+                animate height { duration: 200ms; easing: ease-out; }
+                opacity: root.c ? 0 : 1;
+                animate opacity { duration: 160ms; }
+                fold-ta := TouchArea { mouse-cursor: pointer; clicked => { Prefs.live-list-folded = !Prefs.live-list-folded; } }
+                clip: true;
+                HorizontalLayout {
+                    x: 0;
+                    width: max(parent.width, 188px);
+                    padding-left: 12px;
+                    // The chevron's right edge in line with the count badges.
+                    padding-right: 9px;
+                    spacing: 6px;
+                    Text { text: "正在直播"; font-size: 12px; letter-spacing: 0.5px; color: fold-ta.has-hover ? Theme.text : Theme.muted; vertical-alignment: center; horizontal-stretch: 1; }
+                    // Folded: who is live, as small overlapping faces.
+                    Rectangle {
+                        property <int> n: min(3, root.live.length);
+                        width: self.n == 0 ? 0 : 18px + (self.n - 1) * 12px;
+                        opacity: Prefs.live-list-folded ? 1 : 0;
+                        animate opacity { duration: 180ms; }
+                        for f[i] in root.live: Rectangle {
+                            visible: i < 3;
+                            x: i * 12px;
+                            width: 20px;
+                            height: 20px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 10px;
+                            background: Theme.side;
+                            Avatar { item: f; size: 18px; }
+                        }
+                    }
+                    Text { text: root.live.length; font-size: 12px; color: Theme.muted; vertical-alignment: center; }
+                    VerticalLayout {
+                        alignment: center;
+                        Icon {
+                            d: Icons.chevron-down;
+                            size: 13px;
+                            weight: 2px;
+                            color: Theme.muted;
+                            transform-rotation: Prefs.live-list-folded ? -90deg : 0deg;
+                            animate transform-rotation { duration: 180ms; easing: ease-out; }
+                        }
+                    }
+                }
+            }
+            Rectangle { height: root.c ? 0px : 8px; animate height { duration: 200ms; easing: ease-out; } }
+        }
+        // As tall as its rows (none when folded), scrolling once they run
+        // out of room; the space left over goes below it, not into an empty box.
+        // Moves the bars while any are on screen.
+        Timer {
+            interval: 16ms;
+            running: root.live.length > 0 && live-flick.fold < 0.999 && !root.c;
+            triggered => { LiveBeat.ms = Math.mod(LiveBeat.ms + 16, 3600000); }
+        }
+        live-flick := Flickable {
+            vertical-stretch: 1;
+            min-height: 0px;
+            max-height: live-col.preferred-height * (1 - self.fold);
+            // 0 open → 1 folded: the rows fade and lift away.
+            property <float> fold: Prefs.live-list-folded && !root.c ? 1 : 0;
+            animate fold { duration: 200ms; easing: cubic-bezier(0.3, 0, 0.2, 1); }
+            visible: self.fold < 0.999;
+            content-height: live-col.preferred-height;
+            live-col := VerticalLayout {
+                y: -10px * live-flick.fold;
+                opacity: 1 - live-flick.fold;
+                width: root.width - 26px;
+                spacing: 0px;
+                for f in root.live: LiveRow {
+                    item: f;
+                    collapsed: root.c;
+                    clicked => { root.open-live(f.site, f.room-id); }
+                }
+            }
+        }
+        Rectangle { vertical-stretch: 1; min-height: 7px; }
+        // Light/dark: shows the current mode; each click moves on
+        // 跟随系统 → 浅色 → 深色 → 跟随系统.
+        NavItem {
+            height: 38px;
+            icon: Prefs.theme-follow ? Icons.theme-auto : Theme.dark ? Icons.moon : Icons.sun;
+            img: Prefs.theme-follow ? @image-url("../assets/icons/theme-auto.svg") : Theme.dark ? @image-url("../assets/icons/moon.svg") : @image-url("../assets/icons/sun.svg");
+            label: Prefs.theme-follow ? "跟随系统" : Theme.dark ? "深色模式" : "浅色模式";
+            collapsed: root.c; span: 188px;
+            clicked => {
+                if (Prefs.theme-follow) {
+                    Prefs.theme-follow = false;
+                    Theme.dark = false;
+                } else if (!Theme.dark) {
+                    Theme.dark = true;
+                } else {
+                    Prefs.theme-follow = true;
+                }
+                Prefs.theme-follow-changed();
+            }
+        }
+        NavItem { height: 38px; icon: Icons.gear; img: @image-url("../assets/icons/gear.svg"); label: "设置"; hint: "Ctrl ,"; collapsed: root.c; span: 188px; active: root.nav == 4; clicked => { root.nav = 4; } }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "NeatLive";
+    icon: @image-url("../assets/icon-256.png");
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    min-width: 960px;
+    min-height: 600px;
+    // Transparent while video plays so mpv's frame (drawn first) shows through the player hole.
+    background: (root.in-room && root.playing) || root.in-multi ? transparent : Theme.bg;
+    default-font-family: Theme.ui-font;
+
+    in-out property <bool> in-room;
+    // The page you came from stays a moment under the room as it fades in,
+    // so entering is a cross-fade rather than a cut to an empty window. Not
+    // once video plays: the player is a hole in the window and would show it.
+    property <bool> room-entering;
+    changed in-room => { root.room-entering = root.in-room; Tip.shown = false; }
+    property <bool> show-pages: !root.in-multi && (!root.in-room || (root.room-entering && !root.playing));
+    Timer { interval: 320ms; running: root.room-entering; triggered => { root.room-entering = false; } }
+
+    // Multi-room viewing
+    in-out property <bool> in-multi;
+    in property <[MultiTile]> multi-tiles;
+    out property <int> multi-cols: multi.cols;
+    out property <int> multi-rows: multi.rows;
+    out property <length> multi-x: multi.area-x;
+    out property <length> multi-y: multi.area-y;
+    out property <length> multi-width: multi.area-width;
+    out property <length> multi-height: multi.area-height;
+    out property <length> multi-gap: multi.gap;
+    callback multi-back();
+    callback multi-refresh-all();
+    callback multi-refresh(int);
+    callback multi-toggle-mute(int);
+    callback multi-open-single(int);
+    callback multi-remove(int);
+    in-out property <bool> follow-picking;
+    in property <int> follow-picked;
+    callback follow-pick-cancel();
+    callback follow-toggle-pick(string, string);
+    callback follow-watch-picked();
+    in-out property <int> nav: 0;
+    // The page settings was opened from, for its back button.
+    property <int> last-nav: 0;
+    // Followed anchors who are live (the sidebar list).
+    in property <[AnchorItem]> live-follows;
+
+    // Home
+    in property <string> greeting;
+    in property <[string]> site-names;
+    in property <[HomeCat]> home-cat-chips;
+    in property <length> home-cat-height;
+    callback home-cat-width(length);
+    in property <[string]> home-cat-subs;
+    in property <int> home-cat-group: -1;
+    in property <string> home-cat-sub;
+    in property <bool> home-searching;
+    callback home-cat-opening(int);
+    callback home-cat-picked(int, int);
+    callback home-cat-recommend();
+    in-out property <int> site-index;
+    in property <[RoomItem]> rooms;
+    in property <string> section-title: "推荐直播";
+    in property <bool> loading;
+    in property <bool> has-more;
+    in property <string> error;
+    callback site-selected(int);
+    callback open-room(string);
+    // A room picked on the category page: that page's own platform.
+    callback cat-open-room(string);
+    callback load-more();
+    callback search(string);
+    callback retry();
+
+    // Categories
+    in-out property <int> cat-site-index;
+    in property <[string]> cat-groups;
+    in-out property <int> cat-group-index;
+    in property <[SubCat]> cat-subs;
+    in property <bool> cat-subs-loading;
+    in property <string> cat-subs-error;
+    in property <string> cat-current;
+    in property <[RoomItem]> cat-rooms;
+    in property <bool> cat-loading;
+    in property <bool> cat-has-more;
+    in property <string> cat-error;
+    callback categories-shown();
+    callback cat-site-selected(int);
+    callback cat-group-selected(int);
+    callback cat-sub-selected(int);
+    callback cat-back();
+    callback cat-load-more();
+    callback cat-retry();
+    changed nav => {
+        Tip.shown = false;
+        if (root.nav != 4) { root.last-nav = root.nav; }
+        if (root.nav == 2) { root.categories-shown(); }
+        if (root.nav == 5) { root.tv-shown(); }
+    }
+    in property <[string]> tv-sources;
+    in property <int> tv-source-index;
+    in property <[string]> tv-groups;
+    in property <int> tv-group-index;
+    in property <[SubCat]> tv-channels;
+    in property <bool> tv-loading;
+    in property <string> tv-error;
+    in property <string> tv-add-error;
+    in-out property <bool> tv-adding;
+    callback tv-shown();
+    callback tv-source-selected(int);
+    callback tv-group-selected(int);
+    callback tv-channel-open(int);
+    callback tv-add-url(string);
+    callback tv-add-file();
+    callback tv-remove-source();
+    callback tv-retry();
+
+    // Room
+    in property <string> room-title;
+    in property <string> room-user;
+    in property <string> room-meta;
+    in property <image> room-avatar;
+    in property <bool> room-has-avatar;
+    in property <string> room-status;
+    in property <bool> room-live;
+    in property <image> room-cover;
+    in property <bool> room-has-cover;
+    in property <string> player-message;
+    in property <bool> playing;
+    in property <bool> player-busy;
+    in property <bool> following;
+    in-out property <bool> fullscreen;
+    in-out property <int> volume: 80;
+    in-out property <bool> muted;
+    in-out property <bool> danmaku-on <=> room.danmaku-on;
+    in-out property <int> dm-size <=> room.dm-size;
+    in-out property <int> dm-opacity <=> room.dm-opacity;
+    in-out property <int> dm-area <=> room.dm-area;
+    in-out property <int> dm-rate <=> room.dm-rate;
+    in property <[string]> qualities;
+    in-out property <int> quality-index;
+    in property <[string]> lines;
+    // Grey hint per line ("阿里", "上海电信"), "" when unknown.
+    in property <[string]> line-hints;
+    in-out property <int> line-index;
+    in property <[ChatMsg]> chat;
+    in property <[DanmakuItem]> danmaku;
+    in property <[ScItem]> super-chats;
+    in property <string> room-intro;
+    in property <string> room-notice;
+    in property <string> room-site;
+    in property <string> room-category;
+    in property <string> room-url;
+    in property <string> toast;
+    callback screenshot();
+    in property <bool> audio-only;
+    callback audio-only-toggled();
+    callback open-url(string);
+    out property <int> now-ms: room.now-ms;
+    out property <length> player-width: room.player-width;
+    out property <length> player-x: room.player-x;
+    out property <length> player-y: room.player-y;
+    out property <length> player-height: room.player-height;
+    out property <int> dm-max-lanes: room.dm-max-lanes;
+    out property <float> dm-speed: room.dm-speed;
+    callback back();
+    callback quality-picked(int);
+    callback line-picked(int);
+    callback refresh-room();
+    callback volume-changed(int, bool);
+    callback room-shortcut(string);
+    in-out property <bool> chat-hidden;
+    in-out property <bool> side-in-full;
+    // First close: ask whether to keep running in the tray or quit.
+    in-out property <bool> close-ask-shown;
+    in-out property <bool> close-ask-tray: true;
+    callback close-ask-done(bool, bool, bool);
+    // Data another device sent, waiting to be accepted.
+    in-out property <bool> sync-ask-shown;
+    in property <string> sync-ask-from;
+    in property <string> sync-ask-what;
+    in property <bool> sync-ask-can-replace;
+    in-out property <bool> sync-ask-replace;
+    callback sync-ask-done(bool, bool);
+    in property <bool> paused;
+    in-out property <bool> chat-paused;
+    out property <bool> chat-held: room.chat-held;
+    in property <int> chat-new;
+    in property <int> chat-rate;
+    in property <bool> chat-busy;
+    callback chat-clear();
+    callback chat-pause-changed();
+    callback fullscreen-toggled();
+    callback follow-toggled();
+
+    // Library
+    in property <[AnchorItem]> follows;
+    // "<site>:<room id>" of the open room.
+    in property <string> room-key;
+    in property <string> follow-note;
+    in property <bool> follows-refreshing;
+    in property <[AnchorItem]> history;
+    callback open-anchor(string, string);
+    callback refresh-follows();
+    in property <[string]> follow-filter-labels;
+    in property <int> follow-filter;
+    in property <bool> has-follows;
+    callback follow-filter-changed(int);
+    callback follow-set-tag(string, string, string);
+    callback unfollow(string, string);
+    callback clear-history();
+
+    // Native title bar colours (Windows 11): background, text, border, dark.
+    callback title-bar(color, color, color, bool);
+    public function sync-title-bar() { root.title-bar(Theme.panel, Theme.text, Theme.border, Theme.mix > 0.5); }
+
+    public function focus-keys() { keys.focus(); }
+
+    // Dropdowns cover the window while open, so they need its size.
+    init => {
+        Theme.win-w = self.width;
+        Theme.win-h = self.height;
+    }
+    changed width => { Theme.win-w = self.width; }
+    changed height => { Theme.win-h = self.height; }
+
+    // Blends Theme.mix toward the chosen theme over ~200ms (ease-out).
+    Timer {
+        interval: 16ms;
+        running: Theme.mix != (Theme.dark ? 1 : 0);
+        triggered => {
+            if (Theme.dark) {
+                Theme.mix = Theme.mix > 0.98 ? 1 : Theme.mix + (1 - Theme.mix) * 0.25 + 0.01;
+            } else {
+                Theme.mix = Theme.mix < 0.02 ? 0 : Theme.mix - Theme.mix * 0.25 - 0.01;
+            }
+            Theme.mix = max(0, min(1, Theme.mix));
+            root.sync-title-bar();
+        }
+    }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.modifiers.control && e.text == "," && !root.in-multi) {
+                if (root.in-room) { root.back(); }
+                root.nav = 4;
+                return accept;
+            }
+            if (e.modifiers.control && (e.text == "k" || e.text == "K") && !root.in-room && !root.in-multi) {
+                root.nav = 0;
+                Motion.focus-search += 1;
+                return accept;
+            }
+            if (e.text == Key.Escape && root.fullscreen) {
+                root.fullscreen-toggled();
+                return accept;
+            }
+            // Room shortcuts, the same keys as the original app.
+            if (!root.in-room || e.modifiers.control || e.modifiers.alt || e.modifiers.meta) {
+                return reject;
+            }
+            if (e.text == "f" || e.text == "F") { root.room-shortcut("fullscreen"); return accept; }
+            if (e.text == "d" || e.text == "D") { root.room-shortcut("danmaku"); return accept; }
+            if (e.text == "m" || e.text == "M") { root.room-shortcut("mute"); return accept; }
+            if (e.text == "r" || e.text == "R") { root.room-shortcut("refresh"); return accept; }
+            if (e.text == "c" || e.text == "C") { root.room-shortcut("chat"); return accept; }
+            if (e.text == Key.UpArrow) { root.room-shortcut("volume-up"); return accept; }
+            if (e.text == Key.DownArrow) { root.room-shortcut("volume-down"); return accept; }
+            if (e.text == " ") { root.room-shortcut("pause"); return accept; }
+            reject
+        }
+    }
+
+    // The sidebar is drawn after the pages (below) so its tips sit on top of them.
+    property <length> side-w: root.show-pages ? sidebar.width : 0px;
+    Rectangle {
+        x: root.side-w;
+        width: parent.width - root.side-w;
+        Rectangle {
+            Rectangle {
+            if root.show-pages && root.nav == 0: HomePage {
+                opacity: 0;
+                init => { self.opacity = 1; }
+                animate opacity { duration: 200ms; easing: ease-out; }
+                greeting: root.greeting;
+                site-names: root.site-names;
+                site-index: root.site-index;
+                rooms: root.rooms;
+                section-title: root.section-title;
+                loading: root.loading;
+                has-more: root.has-more;
+                error: root.error;
+                cat-chips: root.home-cat-chips;
+                cat-height: root.home-cat-height;
+                cat-width(w) => { root.home-cat-width(w); }
+                cat-subs: root.home-cat-subs;
+                cat-group: root.home-cat-group;
+                cat-sub: root.home-cat-sub;
+                searching: root.home-searching;
+                cat-group-opening(i) => { root.home-cat-opening(i); }
+                cat-sub-picked(g, s) => { root.home-cat-picked(g, s); }
+                cat-recommend => { root.home-cat-recommend(); }
+                site-selected(i) => { root.site-selected(i); }
+                open-room(id) => { root.open-room(id); }
+                load-more => { root.load-more(); }
+                search(k) => { root.search(k); }
+                retry => { root.retry(); }
+                multi => {
+                    root.nav = 1;
+                    root.follow-picking = true;
+                }
+            }
+            if root.show-pages && root.nav == 1: FollowPage {
+                opacity: 0;
+                init => { self.opacity = 1; }
+                animate opacity { duration: 200ms; easing: ease-out; }
+                follows: root.follows;
+                note: root.follow-note;
+                refreshing: root.follows-refreshing;
+                tags: Prefs.tags;
+                filter-labels: root.follow-filter-labels;
+                filter: root.follow-filter;
+                has-follows: root.has-follows;
+                open(site, id) => { root.open-anchor(site, id); }
+                refresh => { root.refresh-follows(); }
+                filter-changed(i) => { root.follow-filter-changed(i); }
+                set-tag(s, id, t) => { root.follow-set-tag(s, id, t); }
+                unfollow(s, id) => { root.unfollow(s, id); }
+                picking: root.follow-picking;
+                picked-count: root.follow-picked;
+                start-pick => { root.follow-picking = true; }
+                cancel-pick => { root.follow-pick-cancel(); }
+                toggle-pick(s, id) => { root.follow-toggle-pick(s, id); }
+                watch-picked => { root.follow-watch-picked(); }
+            }
+            if root.show-pages && root.nav == 2: CategoryPage {
+                opacity: 0;
+                init => { self.opacity = 1; }
+                animate opacity { duration: 200ms; easing: ease-out; }
+                site-names: root.site-names;
+                site-index: root.cat-site-index;
+                groups: root.cat-groups;
+                group-index: root.cat-group-index;
+                subs: root.cat-subs;
+                subs-loading: root.cat-subs-loading;
+                subs-error: root.cat-subs-error;
+                current: root.cat-current;
+                rooms: root.cat-rooms;
+                loading: root.cat-loading;
+                has-more: root.cat-has-more;
+                error: root.cat-error;
+                site-selected(i) => { root.cat-site-selected(i); }
+                group-selected(i) => { root.cat-group-selected(i); }
+                sub-selected(i) => { root.cat-sub-selected(i); }
+                back => { root.cat-back(); }
+                open-room(id) => { root.cat-open-room(id); }
+                load-more => { root.cat-load-more(); }
+                retry => { root.cat-retry(); }
+            }
+            if root.show-pages && root.nav == 3: HistoryPage {
+                opacity: 0;
+                init => { self.opacity = 1; }
+                animate opacity { duration: 200ms; easing: ease-out; }
+                history: root.history;
+                open(site, id) => { root.open-anchor(site, id); }
+                clear => { root.clear-history(); }
+            }
+            if root.show-pages && root.nav == 5: TvPage {
+                opacity: 0;
+                init => { self.opacity = 1; }
+                animate opacity { duration: 200ms; easing: ease-out; }
+                sources: root.tv-sources;
+                source-index: root.tv-source-index;
+                groups: root.tv-groups;
+                group-index: root.tv-group-index;
+                channels: root.tv-channels;
+                loading: root.tv-loading;
+                error: root.tv-error;
+                add-error: root.tv-add-error;
+                adding <=> root.tv-adding;
+                source-selected(i) => { root.tv-source-selected(i); }
+                group-selected(i) => { root.tv-group-selected(i); }
+                channel-open(i) => { root.tv-channel-open(i); }
+                add-url(u) => { root.tv-add-url(u); }
+                add-file => { root.tv-add-file(); }
+                remove-source => { root.tv-remove-source(); }
+                retry => { root.tv-retry(); }
+            }
+            if root.show-pages && root.nav == 4: SettingsPage {
+                opacity: 0;
+                init => { self.opacity = 1; }
+                animate opacity { duration: 200ms; easing: ease-out; }
+                danmaku-on <=> root.danmaku-on;
+                dm-size <=> root.dm-size;
+                dm-opacity <=> root.dm-opacity;
+                dm-area <=> root.dm-area;
+                dm-rate <=> root.dm-rate;
+            }
+            }
+        }
+    }
+    sidebar := Sidebar {
+        x: 0;
+        height: parent.height;
+        visible: root.show-pages;
+        nav <=> root.nav;
+        live: root.live-follows;
+        open-live(site, id) => { root.open-anchor(site, id); }
+        settings-back => { root.nav = root.last-nav; }
+    }
+    // Window buttons at the right end of each page's top bar (drawn over the pages).
+    if root.show-pages: CaptionButtons {
+        x: parent.width - self.preferred-width;
+        y: 0px;
+    }
+    // Outside an `if` too, so the grid's position stays readable for the players.
+    multi := MultiPage {
+        visible: root.in-multi;
+        tiles: root.multi-tiles;
+        back => { root.multi-back(); }
+        refresh-all => { root.multi-refresh-all(); }
+        refresh(id) => { root.multi-refresh(id); }
+        toggle-mute(id) => { root.multi-toggle-mute(id); }
+        open-single(id) => { root.multi-open-single(id); }
+        remove(id) => { root.multi-remove(id); }
+    }
+    // The room page lives outside the `if` so its clock and sizes are always readable.
+    room := RoomPage {
+        // Entering grows the room out of the card that was clicked (or the
+        // middle of the window) while it fades in over the page; leaving
+        // plays it backwards.
+        property <float> t: root.in-room ? 1 : 0;
+        animate t { duration: 340ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+        opacity: min(1, self.t * 1.8);
+        visible: self.t > 0.01;
+        transform-scale: 0.9 + 0.1 * self.t;
+        transform-origin: {
+            x: Hero.width > 0 ? Hero.x + Hero.width / 2 : self.width / 2,
+            y: Hero.width > 0 ? Hero.y + Hero.height / 2 : self.height / 2,
+        };
+        border-radius: 14px * (1 - self.t);
+        clip: self.t < 0.999;
+        title: root.room-title;
+        user-name: root.room-user;
+        meta: root.room-meta;
+        avatar: root.room-avatar;
+        has-avatar: root.room-has-avatar;
+        status-text: root.room-status;
+        is-live: root.room-live;
+        cover: root.room-cover;
+        has-cover: root.room-has-cover;
+        player-message: root.player-message;
+        qualities: root.qualities;
+        quality-index: root.quality-index;
+        lines: root.lines;
+        line-hints: root.line-hints;
+        line-index: root.line-index;
+        chat: root.chat;
+        danmaku: root.danmaku;
+        super-chats: root.super-chats;
+        intro: root.room-intro;
+        notice: root.room-notice;
+        site-name: root.room-site;
+        category: root.room-category;
+        url: root.room-url;
+        toast: root.toast;
+        screenshot => { root.screenshot(); }
+        audio-only: root.audio-only;
+        audio-only-toggled => { root.audio-only-toggled(); }
+        open-url(u) => { root.open-url(u); }
+        back => { root.back(); }
+        quality-picked(i) => { root.quality-picked(i); }
+        line-picked(i) => { root.line-picked(i); }
+        refresh => { root.refresh-room(); }
+        playing: root.playing;
+        player-busy: root.player-busy;
+        following: root.following;
+        fullscreen: root.fullscreen;
+        volume <=> root.volume;
+        muted <=> root.muted;
+        volume-changed(v, m) => { root.volume-changed(v, m); }
+        fullscreen-toggled => { root.fullscreen-toggled(); }
+        follow-toggled => { root.follow-toggled(); }
+        follows: root.follows;
+        follows-refreshing: root.follows-refreshing;
+        room-key: root.room-key;
+        chat-hidden: root.chat-hidden;
+        side-in-full <=> root.side-in-full;
+        switch-room(site, id) => { root.open-anchor(site, id); }
+        shortcut(s) => { root.room-shortcut(s); }
+        paused: root.paused;
+        chat-paused <=> root.chat-paused;
+        chat-new: root.chat-new;
+        chat-rate: root.chat-rate;
+        chat-busy: root.chat-busy;
+        chat-clear => { root.chat-clear(); }
+        chat-pause-changed => { root.chat-pause-changed(); }
+        refresh-follows => { root.refresh-follows(); }
+    }
+    // Cookie paste for Douyu, Douyin and Kuaishou.
+    if Prefs.cookie-site != "": CookieDialog { }
+    // QR login (Bilibili, Douyu). A modal: it needs the user's phone, nothing else on the page matters meanwhile.
+    if Prefs.qr-open: Rectangle {
+        background: #00000099;
+        opacity: 0;
+        init => { self.opacity = 1; self.shown = true; }
+        animate opacity { duration: 160ms; }
+        TouchArea { }
+        property <bool> shown;
+        Rectangle {
+            width: 340px;
+            height: qr-col.preferred-height;
+            // Rises slightly into place as the backdrop fades in.
+            y: (parent.height - self.height) / 2 + (parent.shown ? 0px : 14px);
+            animate y { duration: 220ms; easing: ease-out; }
+            border-radius: 16px;
+            background: Theme.panel;
+            border-width: 1px;
+            border-color: Theme.border;
+            qr-col := VerticalLayout {
+                padding: 24px;
+                spacing: 16px;
+                HorizontalLayout {
+                    Text { text: "扫码登录" + Prefs.qr-site; font-size: 17px; font-weight: 600; color: Theme.text; horizontal-stretch: 1; vertical-alignment: center; }
+                    IconButton { icon: Icons.close; tooltip: "关闭"; clicked => { Prefs.qr-close(); } }
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 220px;
+                        height: 220px;
+                        border-radius: 10px;
+                        background: #FFFFFF;
+                        if Prefs.qr-ready: Image {
+                            width: 196px;
+                            height: 196px;
+                            source: Prefs.qr-image;
+                            image-rendering: pixelated;
+                            property <bool> shown;
+                            init => { self.shown = true; }
+                            opacity: !self.shown ? 0 : Prefs.qr-expired ? 0.15 : 1;
+                            animate opacity { duration: 220ms; easing: ease-out; }
+                        }
+                        if Prefs.qr-expired: Appear { PrimaryButton { label: "刷新二维码"; clicked => { Prefs.qr-refresh(); } } }
+                    }
+                }
+                Text {
+                    text: Prefs.qr-status;
+                    font-size: 13px;
+                    color: Theme.muted;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: "打开" + Prefs.qr-site + "手机 App，用扫一扫扫描二维码";
+                    font-size: 12px;
+                    color: Theme.muted;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+    }
+    // Toast for the pages outside the room (the room draws its own over the video).
+    property <string> page-toast-text;
+    changed toast => { if (root.toast != "" && !root.in-room) { root.page-toast-text = root.toast; } }
+    Rectangle {
+        property <bool> on: root.toast != "" && !root.in-room && !root.in-multi;
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - (self.on ? 28px : 18px);
+        width: page-toast-t.preferred-width + 36px;
+        height: 38px;
+        border-radius: 19px;
+        background: Theme.dark ? #2C2C30 : #26262A;
+        drop-shadow-blur: 16px;
+        drop-shadow-color: #00000050;
+        opacity: self.on ? 1 : 0;
+        visible: self.opacity > 0.01;
+        animate opacity { duration: 180ms; easing: ease-out; }
+        animate y { duration: 200ms; easing: ease-out; }
+        page-toast-t := Text { text: root.page-toast-text; color: #F3F2EF; font-size: 13px; }
+    }
+    SyncAsk {
+        width: parent.width;
+        height: parent.height;
+        shown: root.sync-ask-shown;
+        from: root.sync-ask-from;
+        what: root.sync-ask-what;
+        can-replace: root.sync-ask-can-replace;
+        replace <=> root.sync-ask-replace;
+        done(ok, replace) => { root.sync-ask-shown = false; root.sync-ask-done(ok, replace); }
+    }
+    CloseAsk {
+        width: parent.width;
+        height: parent.height;
+        shown: root.close-ask-shown;
+        to-tray <=> root.close-ask-tray;
+        done(go, tray, keep) => { root.close-ask-shown = false; root.close-ask-done(go, tray, keep); }
+    }
+    // Tooltips, above everything else.
+    TipLayer { width: parent.width; height: parent.height; }
+    // A tip whose button went away with its page would stay up otherwise.
+    changed in-multi => { Tip.shown = false; }
+    changed fullscreen => { Tip.shown = false; if (!root.fullscreen) { root.side-in-full = false; } }
+}

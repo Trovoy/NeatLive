@@ -1,0 +1,141 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { Chip, TabRow, IconButton, Select, TextField, PrimaryButton } from "components.slint";
+import { SubTile, SubCat, Notice } from "category.slint";
+import { PageTop } from "chrome.slint";
+
+// IPTV: channels from m3u/txt playlists the user adds.
+export component TvPage inherits Rectangle {
+    in property <[string]> sources;
+    in property <int> source-index;
+    in property <[string]> groups;
+    in property <int> group-index;
+    in property <[SubCat]> channels;
+    in property <bool> loading;
+    in property <string> error;
+    in property <string> add-error;
+    in-out property <bool> adding;
+    callback source-selected(int);
+    callback group-selected(int);
+    callback channel-open(int);
+    callback add-url(string);
+    callback add-file();
+    callback remove-source();
+    callback retry();
+
+    property <length> content-w: self.width - 66px;
+    property <length> tile-gap: 10px;
+    property <int> tile-cols: max(1, floor((content-w + tile-gap) / (124px + tile-gap)));
+    property <length> tile-w: (content-w - (tile-cols - 1) * tile-gap) / tile-cols;
+    property <int> tile-rows: floor((channels.length + tile-cols - 1) / tile-cols);
+
+    VerticalLayout {
+    PageTop {
+        title: "电视";
+        Rectangle { horizontal-stretch: 1; }
+        if root.sources.length > 0: Rectangle {
+            width: add-chip.width;
+            add-chip := Chip { label: root.adding ? "收起" : "添加直播源"; clicked => { root.adding = !root.adding; } }
+        }
+        if root.sources.length > 0: Rectangle {
+            width: 36px;
+            IconButton { icon: Icons.close; tooltip: "移除这个直播源"; clicked => { root.remove-source(); } }
+        }
+    }
+    if root.sources.length > 0: Rectangle {
+        height: 49px;
+        Rectangle { x: 33px; y: parent.height - 1px; width: parent.width - 66px; height: 1px; background: Theme.border; }
+        HorizontalLayout {
+            padding-left: 33px;
+            padding-right: 33px;
+            TabRow {
+                height: 49px;
+                gap: 26px;
+                labels: root.sources;
+                index: root.source-index;
+                selected(i) => { root.source-selected(i); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+    }
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding-left: 33px;
+            padding-right: 33px;
+            padding-top: 20px;
+            padding-bottom: 30px;
+            spacing: 18px;
+            alignment: start;
+            if root.adding || root.sources.length == 0: Rectangle {
+                border-radius: 12px;
+                background: Theme.panel;
+                border-width: 1px;
+                border-color: Theme.border;
+                opacity: 0;
+                init => { self.opacity = 1; }
+                animate opacity { duration: 180ms; easing: ease-out; }
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 10px;
+                    Text { text: root.sources.length == 0 ? "添加一个直播源开始看电视" : "添加直播源"; font-size: 14px; color: Theme.text; }
+                    Text { text: "填 m3u 或 txt 格式的直播源地址，也可以选电脑里的文件"; font-size: 12px; color: Theme.muted; wrap: word-wrap; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        url := TextField {
+                            horizontal-stretch: 1;
+                            placeholder: "https://…/live.m3u";
+                            accepted(t) => { if (t != "") { root.add-url(t); } }
+                        }
+                        PrimaryButton { label: "添加"; clicked => { if (url.text != "") { root.add-url(url.text); } } }
+                        Chip { label: "选择文件…"; clicked => { root.add-file(); } }
+                    }
+                    if root.add-error != "": Text {
+                        text: root.add-error;
+                        font-size: 12px;
+                        color: Theme.live;
+                        wrap: word-wrap;
+                        opacity: 0;
+                        init => { self.opacity = 1; }
+                        animate opacity { duration: 180ms; }
+                    }
+                }
+            }
+            if root.groups.length > 1: HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+                Text { text: "分组"; font-size: 13px; color: Theme.muted; vertical-alignment: center; }
+                Select {
+                    width: 200px;
+                    options: root.groups;
+                    value: root.group-index;
+                    changed(i) => { root.group-selected(i); }
+                }
+                Text { text: root.channels.length + " 个频道"; font-size: 12px; color: Theme.muted; vertical-alignment: center; }
+            }
+            if root.loading: Text {
+                text: "正在读取直播源…";
+                font-size: 13px;
+                color: Theme.muted;
+                opacity: 0;
+                init => { self.opacity = 1; }
+                animate opacity { duration: 180ms; }
+            }
+            if !root.loading && root.error != "": Notice {
+                text: root.error;
+                retry => { root.retry(); }
+            }
+            Rectangle {
+                height: root.tile-rows * (118px + root.tile-gap);
+                for c[i] in root.channels: SubTile {
+                    x: mod(i, root.tile-cols) * (root.tile-w + root.tile-gap);
+                    y: floor(i / root.tile-cols) * (118px + root.tile-gap);
+                    width: root.tile-w;
+                    item: c;
+                    clicked => { root.channel-open(i); }
+                }
+            }
+        }
+    }
+    }
+}

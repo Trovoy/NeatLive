@@ -1,0 +1,221 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { Chip, TabRow, IconButton } from "components.slint";
+import { RoomGrid, RoomItem } from "home.slint";
+import { PageTop } from "chrome.slint";
+
+export struct SubCat {
+    name: string,
+    pic: image,
+    has-pic: bool,
+    initial: string,
+    tint: color,
+}
+
+export component SubTile inherits Rectangle {
+    in property <SubCat> item;
+    callback clicked;
+    height: 118px;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: ta.has-hover ? Theme.border : transparent;
+    background: ta.pressed ? Theme.hover : (ta.has-hover ? Theme.panel : transparent);
+    animate background, border-color { duration: 120ms; }
+    opacity: 0;
+    init => { self.opacity = 1; }
+    animate opacity { duration: 240ms; easing: ease-out; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    VerticalLayout {
+        padding: 12px;
+        spacing: 10px;
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 56px;
+                height: 56px;
+                border-radius: 14px;
+                clip: true;
+                background: root.item.has-pic ? Theme.raised : root.item.tint;
+                if !root.item.has-pic: Text { text: root.item.initial; font-size: 20px; font-weight: Theme.w-strong; color: #2A2622; }
+                if root.item.has-pic: Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.item.pic;
+                    image-fit: ImageFit.cover;
+                    opacity: 0;
+                    init => { self.opacity = 1; }
+                    animate opacity { duration: 200ms; }
+                }
+            }
+        }
+        Text {
+            text: root.item.name;
+            font-size: 13px;
+            color: Theme.text;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+export component Notice inherits Rectangle {
+    in property <string> text;
+    callback retry;
+    height: 120px;
+    border-radius: 12px;
+    background: Theme.panel;
+    opacity: 0;
+    init => { self.opacity = 1; }
+    animate opacity { duration: 180ms; easing: ease-out; }
+    VerticalLayout {
+        alignment: center;
+        spacing: 12px;
+        Text { text: root.text; color: Theme.muted; font-size: 13px; horizontal-alignment: center; wrap: word-wrap; }
+        HorizontalLayout {
+            alignment: center;
+            Chip { label: "重试"; clicked => { root.retry(); } }
+        }
+    }
+}
+
+export component CategoryPage inherits Rectangle {
+    in property <[string]> site-names;
+    in property <int> site-index;
+    in property <[string]> groups;
+    in property <int> group-index;
+    in property <[SubCat]> subs;
+    in property <bool> subs-loading;
+    in property <string> subs-error;
+    // Name of the opened sub-category; empty shows the tile grid.
+    in property <string> current;
+    in property <[RoomItem]> rooms;
+    in property <bool> loading;
+    // A page that arrived while loading may still leave the view short.
+    changed loading => { if (!root.loading) { sv.more-if-short(); } }
+    in property <bool> has-more;
+    in property <string> error;
+    callback site-selected(int);
+    callback group-selected(int);
+    callback sub-selected(int);
+    callback back();
+    callback open-room(string);
+    callback load-more();
+    callback retry();
+
+    property <length> content-w: sv.visible-width - 66px;
+    property <length> tile-gap: 10px;
+    property <int> tile-cols: max(1, floor((content-w + tile-gap) / (124px + tile-gap)));
+    property <length> tile-w: (content-w - (tile-cols - 1) * tile-gap) / tile-cols;
+    property <int> tile-rows: floor((subs.length + tile-cols - 1) / tile-cols);
+
+    changed current => { sv.content-y = 0; }
+    changed group-index => { sv.content-y = 0; }
+
+    VerticalLayout {
+    PageTop {
+        title: root.current == "" ? "分类" : root.current;
+        back: root.current != "";
+        back-tip: "返回分类";
+        back-clicked => { root.back(); }
+    }
+    if root.current == "": Rectangle {
+        height: 49px;
+        Rectangle { x: 33px; y: parent.height - 1px; width: parent.width - 66px; height: 1px; background: Theme.border; }
+        HorizontalLayout {
+            padding-left: 33px;
+            padding-right: 33px;
+            TabRow {
+                height: 49px;
+                gap: 26px;
+                labels: root.site-names;
+                index: root.site-index;
+                selected(i) => { root.site-selected(i); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+    }
+    sv := ScrollView {
+        vertical-stretch: 1;
+        // Near the bottom, or the list doesn't fill the view: get more.
+        function more-if-short() {
+            if (root.current != "" && root.has-more && !root.loading
+                && -self.content-y + self.visible-height > self.content-height - 400px) {
+                root.load-more();
+            }
+        }
+        changed content-y => { self.more-if-short(); }
+        changed visible-height => { self.more-if-short(); }
+        changed content-height => { self.more-if-short(); }
+        VerticalLayout {
+            padding-left: 33px;
+            padding-right: 33px;
+            padding-top: root.current == "" ? 16px : 6px;
+            padding-bottom: 30px;
+            spacing: 22px;
+            if root.current == "": HorizontalLayout {
+                alignment: start;
+                TabRow {
+                    labels: root.groups;
+                    index: root.group-index;
+                    gap: 18px;
+                    selected(i) => { root.group-selected(i); }
+                }
+            }
+            if root.current == "" && root.subs-error != "": Notice {
+                text: root.subs-error;
+                retry => { root.retry(); }
+            }
+            if root.current == "": Rectangle {
+                height: root.tile-rows * (118px + root.tile-gap);
+                for s[i] in root.subs: SubTile {
+                    x: mod(i, root.tile-cols) * (root.tile-w + root.tile-gap);
+                    y: floor(i / root.tile-cols) * (118px + root.tile-gap);
+                    width: root.tile-w;
+                    item: s;
+                    clicked => { root.sub-selected(i); }
+                }
+            }
+            if root.current == "" && root.subs-loading: Text {
+                text: "加载中…";
+                color: Theme.muted;
+                font-size: 13px;
+                horizontal-alignment: center;
+                opacity: 0;
+                init => { self.opacity = 1; }
+                animate opacity { duration: 180ms; }
+            }
+            if root.current != "" && root.error != "": Notice {
+                text: root.error;
+                retry => { root.retry(); }
+            }
+            if root.current != "": RoomGrid {
+                avail-now: root.content-w;
+                rooms: root.rooms;
+                open-room(id) => { root.open-room(id); }
+            }
+            if root.current != "" && root.loading: Text {
+                text: "加载中…";
+                color: Theme.muted;
+                font-size: 13px;
+                horizontal-alignment: center;
+                opacity: 0;
+                init => { self.opacity = 1; }
+                animate opacity { duration: 180ms; }
+            }
+            if root.current != "" && !root.loading && root.error == "" && root.rooms.length == 0: Text {
+                text: "这个分类现在没有人在播";
+                color: Theme.muted;
+                font-size: 13px;
+                horizontal-alignment: center;
+                opacity: 0;
+                init => { self.opacity = 1; }
+                animate opacity { duration: 180ms; }
+            }
+        }
+    }
+    }
+}

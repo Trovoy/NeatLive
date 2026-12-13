@@ -1,0 +1,89 @@
+import { Theme } from "theme.slint";
+import { LitSurface } from "components.slint";
+import { AnchorItem } from "library.slint";
+
+component MenuRow inherits Rectangle {
+    in property <string> label;
+    callback clicked;
+    height: 32px;
+    border-radius: 7px;
+    background: ta.pressed ? Theme.hover.darker(6%) : ta.has-hover ? Theme.hover : transparent;
+    animate background { duration: 100ms; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    Text { x: 10px; text: root.label; font-size: 13px; color: Theme.text; vertical-alignment: center; }
+}
+
+// The tray icon's right-click menu, in the app's own look: followed anchors
+// who are live (click to open), then 显示 NeatLive and 退出. A small
+// borderless window of its own, closed when it loses focus.
+export component TrayMenu inherits Window {
+    in property <[AnchorItem]> live;
+    // How many were live in all (the list shows the first few).
+    in property <int> live-total;
+    callback open(string, string);
+    callback show-app();
+    callback quit-app();
+    no-frame: true;
+    always-on-top: true;
+    title: "NeatLive";
+    background: transparent;
+    // Same type as the main window (its own default is a font without all
+    // the Chinese glyphs: 显 came out as a box).
+    default-font-family: Theme.ui-font;
+    // Room around the panel for its shadow.
+    property <length> pad: 10px;
+    width: 236px + 2 * root.pad;
+    height: col.preferred-height + 2 * root.pad;
+    LitSurface {
+        x: root.pad;
+        y: root.pad;
+        width: parent.width - 2 * root.pad;
+        height: parent.height - 2 * root.pad;
+        fill: Theme.raised;
+        radius: 13px;
+        drop-shadow-blur: 10px;
+        drop-shadow-offset-y: 3px;
+        drop-shadow-color: #00000066;
+        col := VerticalLayout {
+            padding: 6px;
+            spacing: 2px;
+            if root.live.length > 0: HorizontalLayout {
+                height: 24px;
+                padding-left: 10px;
+                Text { text: "正在直播 · " + root.live-total; font-size: 11px; color: Theme.muted; vertical-alignment: center; }
+            }
+            for a in root.live: Rectangle {
+                height: 34px;
+                border-radius: 7px;
+                background: ata.pressed ? Theme.hover.darker(6%) : ata.has-hover ? Theme.hover : transparent;
+                animate background { duration: 100ms; }
+                ata := TouchArea { mouse-cursor: pointer; clicked => { root.open(a.site, a.room-id); } }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 22px;
+                            height: 22px;
+                            border-radius: 11px;
+                            clip: true;
+                            background: a.tint;
+                            if !a.has-avatar: Text { text: a.initial; font-size: 11px; color: #FFFFFF; }
+                            if a.has-avatar: Image { width: 22px; height: 22px; source: a.avatar; image-fit: cover; }
+                        }
+                    }
+                    Text { text: a.user-name; font-size: 13px; color: Theme.text; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                    Text { text: a.site-name; font-size: 11px; color: Theme.muted; vertical-alignment: center; }
+                }
+            }
+            if root.live.length > 0: Rectangle {
+                height: 11px;
+                Rectangle { x: 6px; width: parent.width - 12px; height: 1px; background: Theme.border; }
+            }
+            MenuRow { label: "显示 NeatLive"; clicked => { root.show-app(); } }
+            MenuRow { label: "退出"; clicked => { root.quit-app(); } }
+        }
+    }
+}

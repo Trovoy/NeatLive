@@ -1,0 +1,170 @@
+import { Theme } from "theme.slint";
+import { PrimaryButton, LitSurface } from "components.slint";
+
+// One choice row: a round mark, the label and a grey note on the right.
+component Choice inherits Rectangle {
+    in property <string> label;
+    in property <string> note;
+    in property <bool> on;
+    callback picked;
+    height: 44px;
+    border-radius: 9px;
+    border-width: 1px;
+    border-color: root.on ? Theme.accent.transparentize(0.55) : Theme.border;
+    background: root.on ? Theme.accent-soft : ta.has-hover ? Theme.hover : transparent;
+    animate background, border-color { duration: 120ms; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.picked(); } }
+    HorizontalLayout {
+        padding-left: 13px;
+        padding-right: 13px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 16px;
+                height: 16px;
+                border-radius: 8px;
+                border-width: root.on ? 5px : 1.5px;
+                border-color: root.on ? Theme.accent : Theme.muted;
+                animate border-width { duration: 120ms; }
+            }
+        }
+        Text { text: root.label; font-size: 14px; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
+        Text { text: root.note; font-size: 12px; color: Theme.muted; vertical-alignment: center; }
+    }
+}
+
+// Another device sent data over the LAN: nothing changes until it is
+// accepted here. Replacing what is here is offered only when the sender
+// asked for it, and is never preselected.
+export component SyncAsk inherits Rectangle {
+    in property <bool> shown;
+    in property <string> from;
+    in property <string> what;
+    in property <bool> can-replace;
+    in-out property <bool> replace;
+    callback done(bool /* accept */, bool /* replace */);
+    visible: self.opacity > 0.01;
+    opacity: root.shown ? 1 : 0;
+    animate opacity { duration: 160ms; easing: ease-out; }
+    background: #00000080;
+    TouchArea { }
+    LitSurface {
+        width: 400px;
+        height: scol.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2 + (root.shown ? 0px : 8px);
+        animate y { duration: 180ms; easing: ease-out; }
+        fill: Theme.raised;
+        radius: 14px;
+        drop-shadow-blur: 40px;
+        drop-shadow-offset-y: 16px;
+        drop-shadow-color: #00000099;
+        TouchArea { }
+        scol := VerticalLayout {
+            padding: 20px;
+            spacing: 14px;
+            VerticalLayout {
+                spacing: 6px;
+                Text { text: "收到同步数据"; font-size: 16px; font-weight: Theme.w-strong; color: Theme.text; }
+                Text { text: root.from + " 发来 " + root.what + "。是你自己的设备吗？不认识就拒绝。"; font-size: 12.5px; color: Theme.muted; wrap: word-wrap; }
+            }
+            VerticalLayout {
+                spacing: 6px;
+                Choice { label: "合并到本机"; note: "本机已有的都保留"; on: !root.replace; picked => { root.replace = false; } }
+                if root.can-replace: Choice { label: "替换本机的"; note: "本机原有的会被删除"; on: root.replace; picked => { root.replace = true; } }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                Rectangle {
+                    width: rt.preferred-width + 28px;
+                    height: 34px;
+                    border-radius: 9px;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    background: rta.has-hover ? Theme.hover : transparent;
+                    rta := TouchArea { mouse-cursor: pointer; clicked => { root.done(false, false); } }
+                    rt := Text { text: "拒绝"; font-size: 13px; color: Theme.lite; }
+                }
+                PrimaryButton { label: "导入"; clicked => { root.done(true, root.replace); } }
+            }
+        }
+    }
+}
+
+// Asked the first time the window is closed: keep running in the tray, or
+// quit. The answer can be changed later in 设置 → 窗口.
+export component CloseAsk inherits Rectangle {
+    in property <bool> shown;
+    // Preselected answer (the current setting).
+    in-out property <bool> to-tray: true;
+    in-out property <bool> remember: true;
+    // proceed = false when cancelled.
+    callback done(bool /* proceed */, bool /* to-tray */, bool /* remember */);
+    visible: self.opacity > 0.01;
+    opacity: root.shown ? 1 : 0;
+    animate opacity { duration: 160ms; easing: ease-out; }
+    background: #00000080;
+    // Swallows clicks behind it; a click outside the card cancels.
+    TouchArea { clicked => { root.done(false, root.to-tray, root.remember); } }
+    card := LitSurface {
+        width: 380px;
+        height: col.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2 + (root.shown ? 0px : 8px);
+        animate y { duration: 180ms; easing: ease-out; }
+        fill: Theme.raised;
+        radius: 14px;
+        drop-shadow-blur: 40px;
+        drop-shadow-offset-y: 16px;
+        drop-shadow-color: #00000099;
+        TouchArea { }
+        col := VerticalLayout {
+            padding: 20px;
+            spacing: 14px;
+            Text { text: "关闭窗口时"; font-size: 16px; font-weight: Theme.w-strong; color: Theme.text; }
+            VerticalLayout {
+                spacing: 6px;
+                Choice { label: "最小化到托盘"; note: "关注开播还会提醒"; on: root.to-tray; picked => { root.to-tray = true; } }
+                Choice { label: "直接退出"; on: !root.to-tray; picked => { root.to-tray = false; } }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                // 记住我的选择
+                Rectangle {
+                    horizontal-stretch: 1;
+                    rta := TouchArea { mouse-cursor: pointer; clicked => { root.remember = !root.remember; } }
+                    HorizontalLayout {
+                        spacing: 7px;
+                        alignment: start;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 15px;
+                                height: 15px;
+                                border-radius: 4px;
+                                border-width: root.remember ? 0px : 1.5px;
+                                border-color: rta.has-hover ? Theme.lite : Theme.muted;
+                                background: root.remember ? Theme.accent : transparent;
+                                if root.remember: Text { text: "✓"; font-size: 11px; font-weight: 700; color: Theme.on-accent; }
+                            }
+                        }
+                        Text { text: "记住我的选择"; font-size: 12.5px; color: Theme.muted; vertical-alignment: center; }
+                    }
+                }
+                Rectangle {
+                    width: ct.preferred-width + 28px;
+                    height: 34px;
+                    border-radius: 9px;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    background: cta.has-hover ? Theme.hover : transparent;
+                    cta := TouchArea { mouse-cursor: pointer; clicked => { root.done(false, root.to-tray, root.remember); } }
+                    ct := Text { text: "取消"; font-size: 13px; color: Theme.lite; }
+                }
+                PrimaryButton { label: "确定"; clicked => { root.done(true, root.to-tray, root.remember); } }
+            }
+        }
+    }
+}

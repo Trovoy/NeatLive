@@ -1,0 +1,320 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { Icon, Chip, IconButton, MenuItem, Dropdown, TabRow, PrimaryButton } from "components.slint";
+import { Chrome, PageTop } from "chrome.slint";
+
+export struct AnchorItem {
+    site: string,
+    site-name: string,
+    room-id: string,
+    user-name: string,
+    subtitle: string,
+    avatar: image,
+    has-avatar: bool,
+    initial: string,
+    tint: color,
+    live: bool,
+    tag: string,
+    picked: bool,
+}
+
+export component Avatar inherits Rectangle {
+    in property <AnchorItem> item;
+    in property <length> size: 48px;
+    in property <bool> ring;
+    width: size;
+    height: size;
+    border-radius: size / 2;
+    border-width: ring ? 2px : 0px;
+    border-color: Theme.accent;
+    animate border-width { duration: 200ms; }
+    Rectangle {
+        width: root.ring ? root.size - 8px : root.size;
+        height: self.width;
+        border-radius: self.width / 2;
+        clip: true;
+        background: root.item.tint;
+        Text { text: root.item.initial; font-size: 15px; font-weight: Theme.w-strong; color: #2A2622; }
+        if root.item.has-avatar: Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.item.avatar;
+            image-fit: ImageFit.cover;
+            opacity: 0;
+            init => { self.opacity = 1; }
+            animate opacity { duration: 200ms; }
+        }
+    }
+}
+
+component AnchorRow inherits Rectangle {
+    in property <AnchorItem> item;
+    in property <bool> show-ring: true;
+    // Follow rows get a ⋯ menu: move to a group, unfollow.
+    in property <bool> menu;
+    in property <[string]> tags;
+    // Choosing rooms to watch together: the row toggles a check instead of opening.
+    in property <bool> picking;
+    callback clicked;
+    callback set-tag(string);
+    callback unfollow();
+    height: 68px;
+    border-radius: 12px;
+    background: ta.has-hover ? Theme.panel : transparent;
+    animate background { duration: 120ms; }
+    // Rows are recreated when the list is replaced (refresh, filter); fade them in.
+    opacity: 0;
+    init => { self.opacity = 1; }
+    animate opacity { duration: 220ms; easing: ease-out; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 14px;
+        Rectangle {
+            width: 48px;
+            Avatar { item: root.item; ring: root.show-ring && root.item.live; }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 4px;
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Text { text: root.item.user-name; font-size: 15px; font-weight: 600; color: Theme.text; overflow: elide; }
+                Rectangle {
+                    width: site-t.preferred-width + 12px;
+                    Rectangle {
+                        height: 18px;
+                        border-radius: 5px;
+                        background: Theme.hover;
+                        site-t := Text { text: root.item.site-name; font-size: 11px; color: Theme.muted; }
+                    }
+                }
+            }
+            Text { text: root.item.subtitle; font-size: 13px; color: Theme.muted; overflow: elide; }
+        }
+        if root.item.live: Rectangle {
+            width: live-row.preferred-width;
+            live-row := HorizontalLayout {
+                spacing: 6px;
+                Rectangle {
+                    width: 7px;
+                    Rectangle { width: 7px; height: 7px; border-radius: 3.5px; background: Theme.live; }
+                }
+                Text { text: "直播中"; font-size: 12px; color: Theme.live; vertical-alignment: center; }
+            }
+        }
+        if root.picking: Rectangle {
+            width: 32px;
+            Rectangle {
+                width: 22px;
+                height: 22px;
+                border-radius: 11px;
+                border-width: root.item.picked ? 0px : 1.5px;
+                border-color: ta.has-hover ? Theme.muted : Theme.border;
+                background: root.item.picked ? Theme.accent : transparent;
+                animate background, border-color { duration: 120ms; }
+                if root.item.picked: Icon { d: Icons.check; size: 14px; weight: 2.4px; color: Theme.on-accent; }
+            }
+        }
+        if root.menu && !root.picking: Rectangle {
+            width: 32px;
+            more-btn := IconButton {
+                icon: Icons.more;
+                tooltip: "更多";
+                clicked => { dd.toggle(); }
+            }
+            dd := Dropdown {
+                x: more-btn.x;
+                y: more-btn.y;
+                anchor-width: more-btn.width;
+                anchor-height: more-btn.height;
+                panel-width: 180px;
+                panel-height: 12px + 26px + (root.tags.length + 1) * 32px + 9px + 32px;
+                align-right: true;
+                VerticalLayout {
+                    padding: 6px;
+                    Rectangle {
+                        height: 26px;
+                        Text { x: 10px; text: "移到分组"; font-size: 12px; color: Theme.muted; }
+                    }
+                    MenuItem { label: "不分组"; selected: root.item.tag == ""; clicked => { root.set-tag(""); dd.close(); } }
+                    for t in root.tags: MenuItem {
+                        label: t;
+                        selected: root.item.tag == t;
+                        clicked => { root.set-tag(t); dd.close(); }
+                    }
+                    Rectangle {
+                        height: 9px;
+                        Rectangle { height: 1px; background: Theme.border; }
+                    }
+                    MenuItem { label: "取消关注"; clicked => { dd.close(); root.unfollow(); } }
+                }
+            }
+        }
+    }
+}
+
+// The page's fixed top bar: title, a grey note, then the page's buttons.
+component PageHeader inherits Rectangle {
+    in property <string> title;
+    in property <string> note;
+    height: Chrome.height;
+    PageTop {
+        title: root.title;
+        Text { text: root.note; font-size: 13px; color: Theme.muted; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+        @children
+    }
+}
+
+component EmptyState inherits Rectangle {
+    in property <string> text;
+    height: 160px;
+    border-radius: 13px;
+    border-width: 1px;
+    border-color: Theme.border;
+    opacity: 0;
+    init => { self.opacity = 1; }
+    animate opacity { duration: 180ms; easing: ease-out; }
+    Text { text: root.text; font-size: 14px; color: Theme.muted; horizontal-alignment: center; wrap: word-wrap; }
+}
+
+export component FollowPage inherits Rectangle {
+    in property <[AnchorItem]> follows;
+    in property <string> note;
+    in property <bool> refreshing;
+    in property <[string]> tags;
+    in property <[string]> filter-labels;
+    in property <int> filter;
+    in property <bool> has-follows;
+    callback open(string, string);
+    callback refresh();
+    callback filter-changed(int);
+    callback set-tag(string, string, string);
+    callback unfollow(string, string);
+    // Picking rooms to watch together.
+    in property <bool> picking;
+    in property <int> picked-count;
+    in property <int> pick-limit: 9;
+    callback start-pick();
+    callback cancel-pick();
+    callback toggle-pick(string, string);
+    callback watch-picked();
+    VerticalLayout {
+    PageHeader {
+        title: "关注";
+        note: root.picking
+            ? "选择要同时观看的直播间，已选 " + root.picked-count + " / " + root.pick-limit
+            : root.note;
+        // Each wrapper is exactly as wide as its button, so the last one
+        // ends on the page's right margin like every other page header.
+        if !root.picking && root.has-follows: Rectangle {
+            width: pick-chip.width;
+            pick-chip := Chip { label: "同时观看"; clicked => { root.start-pick(); } }
+        }
+        if !root.picking: Rectangle {
+            width: refresh-chip.width;
+            refresh-chip := Chip { label: root.refreshing ? "刷新中…" : "刷新状态"; clicked => { root.refresh(); } }
+        }
+        if root.picking: Rectangle {
+            width: cancel-chip.width;
+            cancel-chip := Chip { label: "取消"; clicked => { root.cancel-pick(); } }
+        }
+        if root.picking: Rectangle {
+            width: start-btn.width;
+            start-btn := PrimaryButton {
+                label: root.picked-count > 0 ? "开始观看（" + root.picked-count + "）" : "开始观看";
+                enabled: root.picked-count > 0;
+                clicked => { root.watch-picked(); }
+            }
+        }
+    }
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding-left: 33px;
+            padding-right: 33px;
+            padding-top: 6px;
+            padding-bottom: 40px;
+            spacing: 18px;
+            alignment: start;
+            if root.has-follows: TabRow {
+                labels: root.filter-labels;
+                index: root.filter;
+                selected(i) => { root.filter-changed(i); }
+            }
+            if !root.has-follows: EmptyState {
+                text: "还没有关注的主播\n在直播间点右上角的“关注”就会出现在这里";
+            }
+            if root.has-follows && root.follows.length == 0: EmptyState {
+                text: root.filter == 1 ? "关注的主播现在都没在播" : "这个分组还没有主播\n点主播右侧的三个点，就可以移到这里";
+            }
+            // The rows' hover fill reaches 12px past the content on each
+            // side, so the avatars line up with the title and tabs above.
+            VerticalLayout {
+                spacing: 2px;
+                padding-left: -12px;
+                padding-right: -12px;
+                for f in root.follows: AnchorRow {
+                    item: f;
+                    menu: true;
+                    tags: root.tags;
+                    picking: root.picking;
+                    clicked => {
+                        if (root.picking) {
+                            root.toggle-pick(f.site, f.room-id);
+                        } else {
+                            root.open(f.site, f.room-id);
+                        }
+                    }
+                    set-tag(t) => { root.set-tag(f.site, f.room-id, t); }
+                    unfollow => { root.unfollow(f.site, f.room-id); }
+                }
+            }
+        }
+    }
+    }
+}
+
+export component HistoryPage inherits Rectangle {
+    in property <[AnchorItem]> history;
+    callback open(string, string);
+    callback clear();
+    VerticalLayout {
+    PageHeader {
+        title: "历史";
+        note: root.history.length > 0 ? "最近看过的 " + root.history.length + " 个直播间" : "";
+        if root.history.length > 0: Rectangle {
+            width: clear-chip.width;
+            clear-chip := Chip { label: "清空"; clicked => { root.clear(); } }
+        }
+    }
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding-left: 33px;
+            padding-right: 33px;
+            padding-top: 6px;
+            padding-bottom: 40px;
+            spacing: 18px;
+            alignment: start;
+            if root.history.length == 0: EmptyState { text: "看过的直播间会出现在这里"; }
+            VerticalLayout {
+                spacing: 2px;
+                padding-left: -12px;
+                padding-right: -12px;
+                for h in root.history: AnchorRow {
+                    item: h;
+                    show-ring: false;
+                    clicked => { root.open(h.site, h.room-id); }
+                }
+            }
+        }
+    }
+    }
+}

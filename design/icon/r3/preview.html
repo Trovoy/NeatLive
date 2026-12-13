@@ -1,0 +1,43 @@
+<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8"><title>SimpleLive 图标方案</title>
+<style>
+body{margin:0;font:14px "Microsoft YaHei UI",sans-serif;background:#141416;color:#E8E8EA;padding:28px 32px}
+h1{font:700 24px Georgia,serif;margin:0 0 4px}.sub{color:#9A9AA2;margin:0 0 22px}
+.grid{display:grid;grid-template-columns:repeat(5,1fr);gap:18px}
+.card{background:#1E1E22;border:1px solid #2C2C31;border-radius:14px;overflow:hidden}
+.hero{display:flex}.hero div{flex:1;display:flex;justify-content:center;padding:20px 0}
+.hero .dk{background:#202024}.hero .lt{background:#F3F3F5}
+.hero img{width:104px;height:104px}
+.sizes{display:flex;align-items:flex-end;gap:14px;padding:12px 16px}
+.sizes.lt{background:#F3F3F5}
+.sizes span{font-size:11px;color:#8A8A92;display:block;text-align:center}
+.bar{display:flex;gap:6px;padding:8px 12px;background:#202020;border-top:1px solid #2C2C31}
+.bar.lt{background:#EEEEF0}
+.bar i{display:flex;width:40px;height:40px;align-items:center;justify-content:center;border-radius:4px}
+.bar i.on{background:rgba(255,255,255,.08)}.bar.lt i.on{background:rgba(0,0,0,.06)}
+.bar img{width:24px;height:24px}
+.txt{padding:12px 16px 16px}.txt b{font-size:16px}.txt p{margin:6px 0 0;color:#A8A8B0;line-height:1.55}
+.zoom{image-rendering:pixelated;width:48px;height:48px;display:block}
+</style></head><body>
+<h1>SimpleLive 图标方案 · G 方案打磨</h1>
+<p class="sub">每个方案：大图（深/浅背景）、实际尺寸 48/32/24/16（24 和 16 用加粗简化版）、16px 按像素放大、任务栏模拟（深/浅）。</p>
+<div class="grid" id="g"></div>
+<script>
+const items=[
+ ["../r2/g-stack.svg","原版 G","第二轮的样子，放这里对比。"],
+ ["g1-diagonal.svg","G1 · 斜叠","保留斜着错开的叠法，整组卡片挪到正中，卡片加了渐变和柔和投影，播放键换成粉→橙渐变，和后面两张卡片呼应。"],
+ ["g2-deck.svg","G2 · 正面叠层","卡片左右对称，越往后越窄，像从正面看一摞卡片。更稳、更规整，缩小后是清楚的三层横条，小尺寸最好认。"],
+ ["g3-fan.svg","G3 · 扇形","后面两张卡片向两边斜开，像手里展开的一把牌。最活泼、最有动感，但小尺寸时斜角会有点毛。"],
+ ["g4-light.svg","G4 · 浅色版","G2 的结构，底板换成白色，最前面的卡片换成深蓝。适合想要浅色图标的情况，在深色任务栏上很亮。"]];
+const g=document.getElementById('g');
+for(const [f,t,d] of items){
+ const sm=f.replace(".svg","-s.svg");const s=[48,32,24,16].map(n=>`<div><img src="${n<=24?sm:f}" width=${n} height=${n}><span>${n}</span></div>`).join('');
+ const bar=c=>`<div class="bar ${c}"><i><img src="d-tv.svg" style="opacity:.0"></i><i class="on"><img src="${sm}"></i><i></i><i></i></div>`;
+ g.insertAdjacentHTML('beforeend',`<div class="card">
+ <div class="hero"><div class="dk"><img src="${f}"></div><div class="lt"><img src="${f}"></div></div>
+ <div class="sizes">${s}<div><canvas class="zoom" data-src="${sm}" width=16 height=16></canvas><span>16 放大</span></div></div>
+ <div class="sizes lt">${s}</div>
+ ${bar('')}${bar('lt')}
+ <div class="txt"><b>${t}</b><p>${d}</p></div></div>`);
+}
+document.querySelectorAll("canvas.zoom").forEach(c=>{const i=new Image();i.onload=()=>c.getContext("2d").drawImage(i,0,0,16,16);i.src=c.dataset.src;});
+</script></body></html>

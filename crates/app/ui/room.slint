@@ -1,0 +1,1243 @@
+import { Theme, Icons } from "theme.slint";
+import { DragArea, CaptionButtons, CaptionButton, Chrome } from "chrome.slint";
+import { Prefs } from "prefs.slint";
+import { Icon, IconButton, GhostButton, MenuItem, Dropdown, PrimaryButton, Chip, TabRow, Appear, TextField , LitSurface , TipSource, ValueSlider } from "components.slint";
+import { AnchorItem, Avatar } from "library.slint";
+
+export struct ScItem {
+    user: string,
+    text: string,
+    price: string,
+}
+
+export struct ChatMsg {
+    user: string,
+    text: string,
+    color: color,
+    super-chat: bool,
+    // Which name colour (0..5), stable per user.
+    hue: int,
+    // People who sent the same words lately (1 = just this one; more: one merged line).
+    count: int,
+    // Super chat amount, shown on its card.
+    price: string,
+    // Sent by someone you follow.
+    star: bool,
+    // For merging repeats: the normalised words, and when this line started (ms).
+    key: string,
+    at: int,
+}
+
+export struct DanmakuItem {
+    text: string,
+    color: color,
+    lane: int,
+    start: int,
+}
+
+component VolumeSlider inherits Rectangle {
+    in property <int> value;
+    in property <bool> dim;
+    callback changed(int);
+    // Stretches to the row's height; the track and knob centre themselves in it.
+    min-height: 36px;
+    property <length> knob-x: (self.width - 14px) * root.value / 100;
+    Rectangle {
+        y: (parent.height - 4px) / 2;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.border;
+    }
+    Rectangle {
+        x: 0;
+        y: (parent.height - 4px) / 2;
+        width: root.knob-x + 7px;
+        height: 4px;
+        border-radius: 2px;
+        background: root.dim ? Theme.muted : Theme.accent;
+    }
+    Rectangle {
+        x: root.knob-x;
+        y: (parent.height - 14px) / 2;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: Theme.text;
+        border-width: ta.has-hover || ta.pressed ? 3px : 0px;
+        border-color: root.dim ? Theme.muted : Theme.accent;
+        animate border-width, border-color { duration: 120ms; }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        function set-from(px: length) {
+            root.changed(max(0, min(100, round((px - 7px) / (root.width - 14px) * 100))));
+        }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                self.set-from(self.mouse-x);
+            }
+        }
+        moved => { if (self.pressed) { self.set-from(self.mouse-x); } }
+        scroll-event(e) => {
+            root.changed(max(0, min(100, root.value + (e.delta-y > 0 ? 5 : -5))));
+            accept
+        }
+    }
+}
+
+// 关注 / 已关注 in the room's top bar.
+component FollowButton inherits Rectangle {
+    in property <bool> following;
+    callback clicked;
+    height: 33px;
+    // Followed, it steps back: grey text, no box until hovered.
+    width: row.preferred-width + (root.following ? 22px : 30px);
+    border-radius: 8px;
+    background: root.following ? (ta.has-hover ? Theme.hover : Theme.hover.transparentize(1))
+        : ta.pressed ? Theme.accent.darker(8%) : ta.has-hover ? Theme.accent.brighter(8%) : Theme.accent;
+    animate background { duration: 160ms; }
+    animate width { duration: 180ms; easing: ease-out; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    row := HorizontalLayout {
+        x: root.following ? 11px : 15px;
+        width: parent.width - (root.following ? 22px : 30px);
+        spacing: root.following ? 5px : 6px;
+        property <color> fg: root.following ? (ta.has-hover ? Theme.lite : Theme.muted) : Theme.on-accent;
+        VerticalLayout {
+            alignment: center;
+            Icon { d: root.following ? Icons.check : Icons.plus; size: root.following ? 14px : 16px; weight: root.following ? 1.8px : 2px; color: row.fg; }
+        }
+        Text { text: root.following ? "已关注" : "关注"; font-size: 13px; font-weight: root.following ? 400 : Theme.w-strong; color: row.fg; vertical-alignment: center; }
+    }
+}
+
+// Small text button in the chat footer (屏蔽词, 暂停滚动).
+component ChatFootButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    callback clicked;
+    height: 31px;
+    width: row.preferred-width + 20px;
+    border-radius: 8px;
+    background: ta.has-hover ? Theme.hover : transparent;
+    animate background { duration: 120ms; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    row := HorizontalLayout {
+        x: 10px;
+        width: parent.width - 20px;
+        height: parent.height;
+        spacing: 6px;
+        alignment: center;
+        VerticalLayout { alignment: center; Icon { d: root.icon; size: 15px; color: ta.has-hover ? Theme.text : Theme.muted; } }
+        Text { text: root.label; font-size: 13px; color: ta.has-hover ? Theme.text : Theme.muted; vertical-alignment: center; }
+    }
+}
+
+// A thin upright divider.
+component Sep inherits Rectangle {
+    in property <length> size: 22px;
+    in property <color> tint: Theme.border;
+    width: 1px;
+    Rectangle { width: 1px; height: root.size; background: root.tint; }
+}
+
+// The 弹 toggle in the control bar: a boxed glyph, accent when on.
+component DanmakuToggle inherits Rectangle {
+    in property <bool> on;
+    callback clicked;
+    width: 37px;
+    height: 37px;
+    border-radius: 7px;
+    background: ta.has-hover ? #FFFFFF1F : transparent;
+    animate background { duration: 120ms; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { dtip.hide(); root.clicked(); } }
+    Rectangle {
+        width: 22px;
+        height: 19px;
+        border-radius: 4px;
+        border-width: 1.6px;
+        border-color: root.on ? Theme.accent : #FFFFFFB3;
+        Text { text: "弹"; font-size: 12px; font-weight: Theme.w-strong; color: root.on ? Theme.accent : #FFFFFFB3; }
+    }
+    dtip := TipSource { text: root.on ? "关闭弹幕 (D)" : "开启弹幕 (D)"; on: ta.has-hover; }
+}
+
+export component RoomPage inherits Rectangle {
+    in property <string> title;
+    in property <string> user-name;
+    in property <string> meta;
+    in property <image> avatar;
+    in property <bool> has-avatar;
+    in property <string> status-text;
+    in property <bool> is-live;
+    in property <image> cover;
+    in property <bool> has-cover;
+    in property <string> player-message;
+    in property <bool> playing;
+    // Connecting or buffering: show the loading dots.
+    in property <bool> player-busy;
+    in property <bool> following;
+    in-out property <bool> fullscreen;
+    in-out property <int> volume: 80;
+    in-out property <bool> muted;
+
+    in property <[string]> qualities;
+    in property <int> quality-index;
+    in property <[string]> lines;
+    in property <[string]> line-hints;
+    in property <int> line-index;
+    in property <[ChatMsg]> chat;
+    in property <[DanmakuItem]> danmaku;
+    in property <[ScItem]> super-chats;
+    in property <string> intro;
+    in property <string> notice;
+    in property <string> site-name;
+    in property <string> category;
+    in property <string> url;
+    // A short notice over the video (e.g. "截图已保存"); cleared by Rust.
+    in property <string> toast;
+    property <string> toast-text;
+    changed toast => { if (root.toast != "") { root.toast-text = root.toast; } }
+    property <int> side-tab: 0;
+    // Followed anchors, for jumping to another room without leaving this one.
+    in property <[AnchorItem]> follows;
+    // "<site>:<room id>" of this room, to mark it in the list.
+    in property <string> room-key;
+    in property <bool> chat-hidden;
+    // Side column shown in fullscreen (C or the button), so you can switch
+    // rooms from 关注 without leaving fullscreen. Off again on leaving.
+    in-out property <bool> side-in-full;
+    property <bool> side-off: root.fullscreen ? !root.side-in-full : root.chat-hidden;
+    in property <bool> follows-refreshing;
+    callback switch-room(string, string);
+    callback refresh-follows();
+    callback screenshot();
+    in property <bool> audio-only;
+    callback audio-only-toggled();
+    callback open-url(string);
+
+    in-out property <bool> danmaku-on: true;
+    // Font size in px, opacity and area in percent, speed in percent of normal.
+    in-out property <int> dm-size: 20;
+    in-out property <int> dm-opacity: 100;
+    in-out property <int> dm-area: 50;
+    in-out property <int> dm-rate: 100;
+    // The danmaku clock: the frame's own time, so the text moves on every
+    // frame the screen shows (240 Hz included) rather than in fixed 16 ms
+    // steps. Frames are only drawn this often while danmaku is on screen.
+    out property <int> now-ms: floor(animation-tick() / 1ms);
+    out property <length> player-width: player.width;
+    out property <length> player-x: player.absolute-position.x;
+    out property <length> player-y: player.absolute-position.y;
+    out property <length> player-height: player.height;
+    out property <int> dm-max-lanes: floor(dm-area-h / dm-line-h);
+    // Text slides at a fixed speed so lanes can be packed predictably.
+    out property <float> dm-speed: 0.15 * root.dm-rate / 100; // logical px per ms
+
+    // Fullscreen chrome auto-hide.
+    property <bool> idle;
+    // The floating controls fade out after a while without the mouse moving,
+    // unless the pointer rests on them, a menu is open or the stream isn't playing.
+    property <bool> menus-open: dm-popup.is-open || q-popup.is-open || l-popup.is-open || more-popup.is-open;
+    property <bool> chrome-shown: !root.playing || root.paused || !root.idle || bar-ta.has-hover || root.menus-open;
+    function wake-chrome() {
+        root.idle = false;
+        idle-timer.restart();
+    }
+    idle-timer := Timer {
+        interval: 2600ms;
+        running: root.playing;
+        triggered => { root.idle = true; }
+    }
+    changed fullscreen => { root.wake-chrome(); }
+    // 0 → 1 as fullscreen comes on: the header slides up and the chat slides
+    // out to the right while the picture grows into the space.
+    property <float> fs: root.fullscreen ? 1 : 0;
+    animate fs { duration: 240ms; easing: cubic-bezier(0.3, 0, 0.2, 1); }
+    // 0 → 1 as the chat folds away (C or the header button): it slides out
+    // to the right the same way.
+    property <float> ch: root.side-off ? 1 : 0;
+    animate ch { duration: 240ms; easing: cubic-bezier(0.3, 0, 0.2, 1); }
+
+    property <length> dm-font: dm-size * 1px;
+    property <length> dm-line-h: dm-font * 1.5;
+    property <length> dm-area-h: (player.height - 24px) * dm-area / 100;
+
+    callback back();
+    callback quality-picked(int);
+    callback line-picked(int);
+    callback refresh();
+    callback volume-changed(int, bool);
+    callback fullscreen-toggled();
+    callback follow-toggled();
+    // Keyboard-equivalent actions: "pause", "chat", "mute".
+    callback shortcut(string);
+    in property <bool> paused;
+    in-out property <bool> chat-paused;
+    // Messages are held (not added) while paused, or while the pointer is
+    // over the list, unless its "new messages" button was clicked.
+    // The pointer is on the list, or on its new-messages button; the hold
+    // lasts a moment after it leaves, so crossing a gap never lets go.
+    property <bool> list-hover;
+    property <bool> pill-hover;
+    property <bool> chat-hover;
+    property <bool> hover-skip;
+    changed list-hover => { if (root.list-hover) { root.chat-hover = true; } }
+    changed pill-hover => { if (root.pill-hover) { root.chat-hover = true; } }
+    hover-release := Timer {
+        interval: 300ms;
+        running: root.chat-hover && !root.list-hover && !(root.pill-hover && root.chat-new > 0);
+        triggered => {
+            root.chat-hover = false;
+            root.hover-skip = false;
+        }
+    }
+    out property <bool> chat-held: root.chat-paused || (root.chat-hover && !root.hover-skip);
+    // Held messages waiting, and the current rate (messages per second).
+    in property <int> chat-new;
+    in property <int> chat-rate;
+    // Busy enough to say so (set with some slack so it doesn't flicker).
+    in property <bool> chat-busy;
+    // How far the list is scrolled up from the newest line.
+    property <length> chat-lift;
+    animate chat-lift { duration: 120ms; easing: ease-out; }
+    changed chat-held => {
+        if (!root.chat-held) { root.chat-lift = 0; }
+        root.chat-pause-changed();
+    }
+    callback chat-clear();
+    callback chat-pause-changed();
+
+    // While video plays, only the player area is see-through: mpv draws underneath.
+    background: root.playing ? transparent : Theme.bg;
+
+    VerticalLayout {
+        // Header: just back and the window buttons; who is live sits at the
+        // top of the side column. With the side column folded away the
+        // title shows here instead, so you still know where you are.
+        Rectangle {
+            visible: root.fs < 0.999;
+            height: 40px * (1 - root.fs);
+            clip: true;
+            background: Theme.side;
+            DragArea { }
+            HorizontalLayout {
+                y: -40px * root.fs;
+                height: 40px;
+                spacing: 8px;
+                // Flush in the corner, the same shape as the window buttons opposite.
+                CaptionButton {
+                    d: Icons.arrow-left;
+                    tip-start: true;
+                    tooltip: "返回 (Esc)";
+                    corner-left: Chrome.maximized ? 0px : 8px;
+                    clicked => { root.back(); }
+                }
+                Text {
+                    opacity: root.ch;
+                    text: root.title + "  ·  " + root.user-name;
+                    font-size: 13px;
+                    color: Theme.lite;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                // Full header height, like the back button, so all four line up.
+                CaptionButtons { button-height: 40px; }
+            }
+            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border.transparentize(0.4); }
+        }
+
+        HorizontalLayout {
+            // Player column: the picture fills it; the control bar sits below
+            // it normally and floats over it (auto-hiding) in fullscreen.
+            Rectangle {
+                horizontal-stretch: 1;
+                player := Rectangle {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: parent.height;
+                    background: root.playing ? transparent : Theme.player-bg;
+                    clip: true;
+                    TouchArea {
+                        mouse-cursor: root.chrome-shown ? MouseCursor.default : MouseCursor.none;
+                        double-clicked => { root.fullscreen-toggled(); }
+                        changed mouse-x => { root.wake-chrome(); }
+                        changed mouse-y => { root.wake-chrome(); }
+                        // Wheel over the picture: volume, 5% a notch (shown as a toast).
+                        scroll-event(e) => {
+                            if (e.delta-y == 0) { return reject; }
+                            root.shortcut(e.delta-y > 0 ? "volume-up" : "volume-down");
+                            accept
+                        }
+                    }
+                    if root.has-cover && !root.playing: Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: root.cover;
+                        image-fit: ImageFit.contain;
+                        opacity: 0;
+                        init => { self.opacity = 0.35; }
+                        animate opacity { duration: 260ms; }
+                    }
+                    if root.audio-only && root.playing: Rectangle {
+                        background: Theme.player-bg;
+                        opacity: 0;
+                        init => { self.opacity = 1; }
+                        animate opacity { duration: 220ms; easing: ease-out; }
+                        if root.has-cover: Image {
+                            width: parent.width;
+                            height: parent.height;
+                            source: root.cover;
+                            image-fit: ImageFit.contain;
+                            opacity: 0.3;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 10px;
+                            HorizontalLayout {
+                                alignment: center;
+                                Icon { d: Icons.headphones; size: 40px; weight: 1.6px; color: #E9E8E4; }
+                            }
+                            Text { text: "只播放声音"; color: #E9E8E4; font-size: 15px; horizontal-alignment: center; }
+                            Text { text: "不解码画面，更省电"; color: #A9A6A0; font-size: 12px; horizontal-alignment: center; }
+                        }
+                    }
+                    if root.player-message != "" || root.player-busy: Appear { VerticalLayout {
+                        alignment: center;
+                        spacing: 14px;
+                        if root.player-busy: HorizontalLayout {
+                            alignment: center;
+                            spacing: 8px;
+                            for i in 3: Rectangle {
+                                width: 8px;
+                                height: 8px;
+                                border-radius: 4px;
+                                background: #E9E8E4;
+                                // A soft wave across the three dots, one cycle per second.
+                                opacity: 0.25 + 0.75 * (0.5 + 0.5 * sin((animation-tick() / 1ms) * 0.36deg - i * 70deg));
+                            }
+                        }
+                        if root.player-message != "": HorizontalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: msg.preferred-width + 28px;
+                                height: 34px;
+                                border-radius: 17px;
+                                background: root.playing ? #000000A0 : transparent;
+                                msg := Text {
+                                    text: root.player-message;
+                                    color: root.playing ? #E9E8E4 : #8F8C86;
+                                    font-size: 14px;
+                                }
+                            }
+                        }
+                    } }
+                    // Always present so it can fade out too; keeps the last text while fading.
+                    Rectangle {
+                        property <length> top: root.fullscreen && root.chrome-shown ? 86px : 18px;
+                        y: root.toast != "" ? self.top : self.top - 8px;
+                        width: toast-t.preferred-width + 32px;
+                        height: 34px;
+                        border-radius: 17px;
+                        background: #000000C0;
+                        opacity: root.toast != "" ? 1 : 0;
+                        visible: self.opacity > 0.01;
+                        animate opacity { duration: 180ms; easing: ease-out; }
+                        animate y { duration: 200ms; easing: ease-out; }
+                        toast-t := Text { text: root.toast-text; color: #F3F2EF; font-size: 13px; }
+                    }
+                    // Danmaku layer
+                    for d in root.danmaku: Text {
+                        visible: root.danmaku-on && d.lane < root.dm-max-lanes;
+                        x: parent.width - (root.now-ms - d.start) * root.dm-speed * 1px;
+                        y: 12px + d.lane * root.dm-line-h;
+                        text: d.text;
+                        color: d.color;
+                        font-size: root.dm-font;
+                        font-weight: 600;
+                        opacity: root.dm-opacity / 100;
+                        stroke: #000000B3;
+                        stroke-width: Prefs.dm-stroke ? 1.2px : 0px;
+                        stroke-style: outside;
+                        wrap: no-wrap;
+                    }
+                }
+                // Floating control bar: a rounded panel above the bottom edge
+                // when there is room, a plain strip along it otherwise.
+                // Lit from above (bright top rim); 16px corners, buttons 7px.
+                // Fullscreen: who you are watching, along the top, in the same
+                // floating style as the control bar and shown with it.
+                if root.fullscreen: LitSurface {
+                    property <bool> roomy: parent.width >= 740px;
+                    property <length> inset: max(24px, (parent.width - 990px) / 2);
+                    x: self.roomy ? self.inset : 0px;
+                    width: self.roomy ? parent.width - 2 * self.inset : parent.width;
+                    height: 55px;
+                    y: self.roomy ? 18px : 0px;
+                    radius: self.roomy ? 16px : 0px;
+                    fill: Theme.player-bar;
+                    rim-top: #FFFFFF2A;
+                    rim-bottom: self.roomy ? #FFFFFF0C : #FFFFFF00;
+                    drop-shadow-blur: self.roomy ? 28px : 0px;
+                    drop-shadow-offset-y: 10px;
+                    drop-shadow-color: #00000055;
+                    opacity: root.chrome-shown ? 1 : 0;
+                    visible: self.opacity > 0.01;
+                    animate opacity { duration: 220ms; easing: ease-out; }
+                    TouchArea {
+                        changed mouse-x => { root.wake-chrome(); }
+                    }
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 13px;
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+                        spacing: 10px;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 34px;
+                                height: 34px;
+                                border-radius: 17px;
+                                clip: true;
+                                background: #FFFFFF14;
+                                if root.has-avatar: Image {
+                                    width: 34px;
+                                    height: 34px;
+                                    source: root.avatar;
+                                    image-fit: ImageFit.cover;
+                                }
+                                Rectangle { border-radius: 17px; border-width: 1px; border-color: #FFFFFF1A; }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 1px;
+                            horizontal-stretch: 1;
+                            Text { text: root.title; font-size: 14px; font-weight: Theme.w-strong; color: Theme.player-text; overflow: elide; }
+                            Text { text: root.user-name + " · " + root.meta; font-size: 12px; color: #A9ABB3; overflow: elide; }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            FollowButton { following: root.following; clicked => { root.follow-toggled(); } }
+                        }
+                        IconButton {
+                            icon: Icons.panel-right;
+                            on-dark: true;
+                            tooltip: root.side-off ? "显示侧栏 (C)" : "收起侧栏 (C)";
+                            tip-below: true;
+                            clicked => { root.shortcut("chat"); }
+                        }
+                        IconButton {
+                            icon: Icons.exit-fullscreen;
+                            on-dark: true;
+                            tooltip: "退出全屏 (Esc)";
+                            tip-below: true;
+                            clicked => { root.fullscreen-toggled(); }
+                        }
+                    }
+                }
+                bar := LitSurface {
+                    property <bool> roomy: parent.width >= 740px;
+                    property <length> inset: max(24px, (parent.width - 990px) / 2);
+                    x: self.roomy ? self.inset : 0px;
+                    width: self.roomy ? parent.width - 2 * self.inset : parent.width;
+                    height: 55px;
+                    y: parent.height - self.height - (self.roomy ? 18px : 0px);
+                    radius: self.roomy ? 16px : 0px;
+                    fill: Theme.player-bar;
+                    rim-top: #FFFFFF2A;
+                    rim-bottom: self.roomy ? #FFFFFF0C : #FFFFFF00;
+                    drop-shadow-blur: self.roomy ? 28px : 0px;
+                    drop-shadow-offset-y: 10px;
+                    drop-shadow-color: #00000055;
+                    opacity: root.chrome-shown ? 1 : 0;
+                    visible: self.opacity > 0.01;
+                    animate opacity { duration: 220ms; easing: ease-out; }
+                    bar-ta := TouchArea {
+                        changed mouse-x => { root.wake-chrome(); }
+                    }
+                    HorizontalLayout {
+                        padding-left: 13px;
+                        padding-right: 13px;
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+                        spacing: 4px;
+                        IconButton { icon: root.paused ? Icons.play : Icons.pause; on-dark: true; tooltip: root.paused ? "继续 (空格)" : "暂停 (空格)"; clicked => { root.shortcut("pause"); } }
+                        IconButton { icon: Icons.replay; on-dark: true; tooltip: "刷新 (R)"; clicked => { root.refresh(); } }
+                        IconButton {
+                            icon: root.muted || root.volume == 0 ? Icons.mute : Icons.vol;
+                            on-dark: true;
+                            tooltip: root.muted ? "取消静音 (M)" : "静音 (M)";
+                            clicked => {
+                                root.muted = !root.muted;
+                                root.volume-changed(root.volume, root.muted);
+                            }
+                        }
+                        if bar.width > 560px: VolumeSlider {
+                            width: 83px;
+                            value: root.volume;
+                            dim: root.muted;
+                            changed(v) => {
+                                root.volume = v;
+                                root.muted = false;
+                                root.volume-changed(v, false);
+                            }
+                        }
+                        if bar.width > 640px: Rectangle {
+                            width: status-row.preferred-width + 14px;
+                            status-row := HorizontalLayout {
+                                x: 14px;
+                                spacing: 7px;
+                                alignment: start;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 7px;
+                                        height: 7px;
+                                        border-radius: 3.5px;
+                                        background: root.is-live ? Theme.live : #6B6965;
+                                        drop-shadow-blur: root.is-live ? 8px : 0px;
+                                        drop-shadow-color: #FF555C60;
+                                    }
+                                }
+                                Text { text: root.status-text; font-size: 13px; font-weight: Theme.w-strong; color: root.is-live ? #FFFFFF : #A9A6A0; vertical-alignment: center; }
+                            }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+
+                        DanmakuToggle { on: root.danmaku-on; clicked => { root.danmaku-on = !root.danmaku-on; } }
+                        Rectangle {
+                            width: 36px;
+                            dm-btn := IconButton {
+                                icon: Icons.dm-settings;
+                                on-dark: true;
+                                tooltip: "弹幕设置";
+                                clicked => { dm-popup.toggle(); }
+                            }
+                            dm-popup := Dropdown {
+                                x: dm-btn.x;
+                                y: dm-btn.y;
+                                anchor-width: dm-btn.width;
+                                anchor-height: dm-btn.height;
+                                panel-width: 300px;
+                                panel-height: 352px;
+                                align-right: true;
+                                up: true;
+                                VerticalLayout {
+                                    padding: 14px;
+                                    spacing: 18px;
+                                    ValueSlider {
+                                        label: "字号";
+                                        display: root.dm-size + " px";
+                                        minimum: 16;
+                                        maximum: 28;
+                                        wheel-step: 1;
+                                        marks: ["小", "中", "大", "特大"];
+                                        value <=> root.dm-size;
+                                    }
+                                    ValueSlider {
+                                        label: "不透明度";
+                                        display: root.dm-opacity + "%";
+                                        minimum: 40;
+                                        maximum: 100;
+                                        marks: ["40%", "60%", "80%", "100%"];
+                                        value <=> root.dm-opacity;
+                                    }
+                                    ValueSlider {
+                                        label: "显示区域";
+                                        display: root.dm-area >= 100 ? "全屏" : "上方 " + root.dm-area + "%";
+                                        minimum: 25;
+                                        maximum: 100;
+                                        marks: ["1/4", "半屏", "3/4", "全屏"];
+                                        value <=> root.dm-area;
+                                    }
+                                    ValueSlider {
+                                        label: "滚动速度";
+                                        display: (root.dm-rate / 100) + "×";
+                                        minimum: 50;
+                                        maximum: 150;
+                                        step: 10;
+                                        wheel-step: 10;
+                                        marks: ["慢", "正常", "快"];
+                                        value <=> root.dm-rate;
+                                    }
+                                }
+                            }
+                        }
+                        Sep { size: 18px; tint: #FFFFFF33; }
+
+                        Rectangle {
+                            width: q-btn.width;
+                            q-btn := GhostButton {
+                                label: root.qualities.length > 0 ? root.qualities[root.quality-index] : "清晰度";
+                                clicked => { q-popup.toggle(); }
+                            }
+                            q-popup := Dropdown {
+                                x: q-btn.x;
+                                y: q-btn.y;
+                                anchor-width: q-btn.width;
+                                anchor-height: q-btn.height;
+                                panel-width: 152px;
+                                panel-height: 36px + root.qualities.length * 32px;
+                                align-right: true;
+                                up: true;
+                                VerticalLayout {
+                                    padding: 6px;
+                                    HorizontalLayout { height: 24px; padding-left: 10px; Text { text: "清晰度"; font-size: 11px; color: Theme.muted; vertical-alignment: center; } }
+                                    for q[i] in root.qualities: MenuItem {
+                                        label: q;
+                                        selected: i == root.quality-index;
+                                        clicked => { root.quality-picked(i); q-popup.close(); }
+                                    }
+                                }
+                            }
+                        }
+                        Rectangle {
+                            width: l-btn.width;
+                            l-btn := GhostButton {
+                                label: root.lines.length > 0 ? root.lines[root.line-index] : "线路";
+                                clicked => { l-popup.toggle(); }
+                            }
+                            l-popup := Dropdown {
+                                x: l-btn.x;
+                                y: l-btn.y;
+                                anchor-width: l-btn.width;
+                                anchor-height: l-btn.height;
+                                panel-width: 196px;
+                                panel-height: 36px + root.lines.length * 32px;
+                                align-right: true;
+                                up: true;
+                                VerticalLayout {
+                                    padding: 6px;
+                                    HorizontalLayout { height: 24px; padding-left: 10px; Text { text: "线路"; font-size: 11px; color: Theme.muted; vertical-alignment: center; } }
+                                    for l[i] in root.lines: MenuItem {
+                                        label: l;
+                                        hint: root.line-hints[i];
+                                        selected: i == root.line-index;
+                                        clicked => { root.line-picked(i); l-popup.close(); }
+                                    }
+                                }
+                            }
+                        }
+                        Rectangle {
+                            width: 36px;
+                            more-btn := IconButton {
+                                icon: Icons.more;
+                                on-dark: true;
+                                tooltip: "更多";
+                                clicked => { more-popup.toggle(); }
+                            }
+                            more-popup := Dropdown {
+                                x: more-btn.x;
+                                y: more-btn.y;
+                                anchor-width: more-btn.width;
+                                anchor-height: more-btn.height;
+                                panel-width: 176px;
+                                panel-height: 12px + 3 * 32px + (root.url != "" ? 32px : 0px);
+                                align-right: true;
+                                up: true;
+                                VerticalLayout {
+                                    padding: 6px;
+                                    MenuItem {
+                                        label: "截图";
+                                        clicked => {
+                                            more-popup.close();
+                                            if (root.playing && !root.audio-only) { root.screenshot(); }
+                                        }
+                                    }
+                                    MenuItem { label: root.audio-only ? "恢复画面" : "只听声音"; clicked => { more-popup.close(); root.audio-only-toggled(); } }
+                                    MenuItem { label: root.side-off ? "显示侧栏" : "收起侧栏"; hint: "C"; clicked => { more-popup.close(); root.shortcut("chat"); } }
+                                    if root.url != "": MenuItem { label: "在浏览器中打开"; clicked => { more-popup.close(); root.open-url(root.url); } }
+                                }
+                            }
+                        }
+                        // Chat column on/off, beside fullscreen like a theater mode.
+                        IconButton {
+                            icon: Icons.panel-right;
+                            on-dark: true;
+                            tooltip: root.side-off ? "显示侧栏 (C)" : "收起侧栏 (C)";
+                            clicked => { root.shortcut("chat"); }
+                        }
+                        IconButton {
+                            icon: root.fullscreen ? Icons.exit-fullscreen : Icons.fullscreen;
+                            on-dark: true;
+                            tooltip: root.fullscreen ? "退出全屏 (Esc)" : "全屏 (F)";
+                            clicked => { root.fullscreen-toggled(); }
+                        }
+                    }
+                }
+            }
+
+            // Chat column (C hides it)
+            // Kept alive through fullscreen (so the chat keeps its place) and
+            // slid out; its content keeps its width and is clipped.
+            Rectangle {
+                width: 338px * (1 - root.ch);
+                visible: root.ch < 0.999;
+                clip: true;
+                Rectangle {
+                x: 0;
+                width: 338px;
+                background: Theme.side;
+                Rectangle { x: 0; width: 1px; background: Theme.border; }
+                VerticalLayout {
+                    // Who is live: avatar, title, name · site · area · viewers, follow.
+                    Rectangle {
+                        height: 76px;
+                        Rectangle { x: 17px; y: parent.height - 1px; width: parent.width - 34px; height: 1px; background: Theme.border; }
+                        HorizontalLayout {
+                            padding-left: 17px;
+                            padding-right: 12px;
+                            spacing: 12px;
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 44px;
+                                    height: 44px;
+                                    border-radius: 22px;
+                                    clip: true;
+                                    background: Theme.raised;
+                                    if root.has-avatar: Image {
+                                        width: 44px;
+                                        height: 44px;
+                                        source: root.avatar;
+                                        image-fit: ImageFit.cover;
+                                        opacity: 0;
+                                        init => { self.opacity = 1; }
+                                        animate opacity { duration: 200ms; }
+                                    }
+                                    Rectangle { border-radius: 22px; border-width: 1px; border-color: #FFFFFF1A; }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 2px;
+                                horizontal-stretch: 1;
+                                // Three short lines instead of one long one, so the
+                                // platform, category and popularity are not cut off.
+                                Text { text: root.title; font-size: 15px; font-weight: Theme.w-strong; color: Theme.text; overflow: elide; }
+                                Text { text: root.user-name; font-size: 12px; color: Theme.lite; overflow: elide; }
+                                Text { text: root.meta; font-size: 12px; color: Theme.muted; overflow: elide; }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                FollowButton { following: root.following; clicked => { root.follow-toggled(); } }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        height: 48px;
+                        Rectangle { x: 17px; y: parent.height - 1px; width: parent.width - 34px; height: 1px; background: Theme.border; }
+                        HorizontalLayout {
+                            padding-left: 17px;
+                            padding-right: 11px;
+                            TabRow {
+                                height: 48px;
+                                gap: 24px;
+                                trial: false;
+                                accent-text: true;
+                                labels: root.super-chats.length > 0 ? ["弹幕", "醒目留言 " + root.super-chats.length, "主播", "关注"] : ["弹幕", "醒目留言", "主播", "关注"];
+                                index: root.side-tab;
+                                selected(i) => { root.side-tab = i; }
+                            }
+                        }
+                    }
+                    if root.side-tab == 1: Rectangle {
+                        vertical-stretch: 1;
+                        min-height: 0px;
+                        // Without this the Flickable caps the column, and with it the window, at its content height.
+                        max-height: 100000px;
+                        opacity: 0;
+                        init => { self.opacity = 1; }
+                        animate opacity { duration: 180ms; easing: ease-out; }
+                        sc-flick := Flickable {
+                            content-height: sc-col.preferred-height;
+                            sc-col := VerticalLayout {
+                                width: sc-flick.width;
+                                padding: 14px;
+                                spacing: 10px;
+                                if root.super-chats.length == 0: Text {
+                                    text: "这场直播还没有醒目留言";
+                                    font-size: 13px;
+                                    color: Theme.muted;
+                                    horizontal-alignment: center;
+                                }
+                                for sc in root.super-chats: Rectangle {
+                                    opacity: 0;
+                                    init => { self.opacity = 1; }
+                                    animate opacity { duration: 220ms; easing: ease-out; }
+                                    border-radius: 10px;
+                                    background: Theme.accent-soft;
+                                    border-width: 1px;
+                                    border-color: Theme.accent.transparentize(60%);
+                                    VerticalLayout {
+                                        padding: 12px;
+                                        spacing: 6px;
+                                        HorizontalLayout {
+                                            Text { text: sc.user; font-size: 13px; font-weight: 600; color: Theme.text; overflow: elide; horizontal-stretch: 1; }
+                                            Text { text: sc.price; font-size: 13px; font-weight: 600; color: Theme.accent; }
+                                        }
+                                        Text { text: sc.text; font-size: 13px; color: Theme.text; wrap: word-wrap; }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if root.side-tab == 3: Rectangle {
+                        vertical-stretch: 1;
+                        min-height: 0px;
+                        max-height: 100000px;
+                        opacity: 0;
+                        init => { self.opacity = 1; }
+                        animate opacity { duration: 180ms; easing: ease-out; }
+                        VerticalLayout {
+                            HorizontalLayout {
+                                padding-left: 18px;
+                                padding-right: 12px;
+                                padding-top: 10px;
+                                padding-bottom: 4px;
+                                Text {
+                                    text: root.follows-refreshing ? "正在刷新开播状态…" : "点一下切换到这个直播间";
+                                    font-size: 12px;
+                                    color: Theme.muted;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                                IconButton { icon: Icons.refresh; tooltip: "刷新开播状态"; clicked => { root.refresh-follows(); } }
+                            }
+                            fl-flick := Flickable {
+                                vertical-stretch: 1;
+                                content-height: fl-col.preferred-height;
+                                fl-col := VerticalLayout {
+                                    width: fl-flick.width;
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    padding-bottom: 10px;
+                                    spacing: 2px;
+                                    if root.follows.length == 0: Text {
+                                        text: "还没有关注的主播。在直播间右上角点“关注”就会出现在这里";
+                                        font-size: 13px;
+                                        color: Theme.muted;
+                                        horizontal-alignment: center;
+                                        wrap: word-wrap;
+                                    }
+                                    for f in root.follows: Rectangle {
+                                        property <bool> current: f.site + ":" + f.room-id == root.room-key;
+                                        height: 56px;
+                                        border-radius: 10px;
+                                        background: current ? Theme.accent-soft : f-ta.has-hover ? Theme.hover : transparent;
+                                        animate background { duration: 120ms; }
+                                        f-ta := TouchArea {
+                                            mouse-cursor: current ? default : pointer;
+                                            clicked => { if (!current) { root.switch-room(f.site, f.room-id); } }
+                                        }
+                                        HorizontalLayout {
+                                            padding-left: 10px;
+                                            padding-right: 10px;
+                                            spacing: 10px;
+                                            Rectangle {
+                                                width: 36px;
+                                                Avatar { item: f; size: 36px; ring: f.live; }
+                                            }
+                                            VerticalLayout {
+                                                alignment: center;
+                                                spacing: 2px;
+                                                horizontal-stretch: 1;
+                                                HorizontalLayout {
+                                                    spacing: 6px;
+                                                    Text { text: f.user-name; font-size: 13px; font-weight: 600; color: Theme.text; overflow: elide; horizontal-stretch: 1; }
+                                                    Text { text: f.site-name; font-size: 11px; color: Theme.muted; vertical-alignment: center; }
+                                                    // Live dot on the name line, centred with the site name.
+                                                    if f.live && !current: Rectangle {
+                                                        width: 7px;
+                                                        Rectangle { width: 7px; height: 7px; border-radius: 3.5px; background: Theme.live; }
+                                                    }
+                                                }
+                                                Text {
+                                                    text: current ? "正在看" : f.subtitle;
+                                                    font-size: 12px;
+                                                    color: current ? Theme.accent : Theme.muted;
+                                                    overflow: elide;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if root.side-tab == 2: Rectangle {
+                        vertical-stretch: 1;
+                        min-height: 0px;
+                        max-height: 100000px;
+                        opacity: 0;
+                        init => { self.opacity = 1; }
+                        animate opacity { duration: 180ms; easing: ease-out; }
+                        info-flick := Flickable {
+                            content-height: info-col.preferred-height;
+                            info-col := VerticalLayout {
+                                width: info-flick.width;
+                                padding: 18px;
+                                spacing: 14px;
+                                HorizontalLayout {
+                                    spacing: 14px;
+                                    Rectangle {
+                                        width: 56px;
+                                        height: 56px;
+                                        border-radius: 28px;
+                                        clip: true;
+                                        background: Theme.hover;
+                                        if root.has-avatar: Image {
+                                            width: parent.width;
+                                            height: parent.height;
+                                            source: root.avatar;
+                                            image-fit: ImageFit.cover;
+                                            opacity: 0;
+                                            init => { self.opacity = 1; }
+                                            animate opacity { duration: 200ms; }
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        spacing: 4px;
+                                        Text { text: root.user-name; font-size: 16px; font-weight: 600; color: Theme.text; overflow: elide; }
+                                        Text { text: root.site-name + (root.category != "" ? " · " + root.category : ""); font-size: 12px; color: Theme.muted; }
+                                    }
+                                }
+                                if root.intro != "": VerticalLayout {
+                                    spacing: 6px;
+                                    Text { text: "简介"; font-size: 12px; color: Theme.muted; }
+                                    Text { text: root.intro; font-size: 13px; color: Theme.text; wrap: word-wrap; }
+                                }
+                                if root.notice != "" && root.notice != root.intro: VerticalLayout {
+                                    spacing: 6px;
+                                    Text { text: "公告"; font-size: 12px; color: Theme.muted; }
+                                    Text { text: root.notice; font-size: 13px; color: Theme.text; wrap: word-wrap; }
+                                }
+                                if root.url != "": HorizontalLayout {
+                                    alignment: start;
+                                    Chip { label: "在浏览器中打开"; clicked => { root.open-url(root.url); } }
+                                }
+                            }
+                        }
+                    }
+                    // Newest messages stick to the bottom; older ones scroll off the top.
+                    // Explicit geometry keeps the message stack from stretching the page.
+                    chat-area := Rectangle {
+                        visible: root.side-tab == 0;
+                        vertical-stretch: root.side-tab == 0 ? 1 : 0;
+                        max-height: root.side-tab == 0 ? 100000px : 0px;
+                        min-height: 0px;
+                        clip: true;
+                        // Fades back in when returning to the 弹幕 tab.
+                        opacity: root.side-tab == 0 ? 1 : 0;
+                        animate opacity { duration: 180ms; easing: ease-out; }
+                        chat-stack := VerticalLayout {
+                            x: 0;
+                            width: parent.width;
+                            height: self.preferred-height;
+                            y: parent.height - self.preferred-height + root.chat-lift;
+                            padding-left: 18px;
+                            padding-right: 18px;
+                            padding-bottom: 12px;
+                            spacing: 0px;
+                            for m in root.chat: Rectangle {
+                                background: m.super-chat ? Theme.accent.transparentize(0.86) : transparent;
+                                border-radius: 9px;
+                                border-width: m.super-chat ? 1px : 0px;
+                                border-color: Theme.accent.transparentize(0.62);
+                                // A new message opens from nothing to its full height, so the
+                                // lines above glide up instead of jumping a whole line, while
+                                // the message rises in from the bottom and fades in.
+                                property <float> grow: 0;
+                                init => { self.grow = 1; }
+                                animate grow { duration: 260ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+                                height: msg-row.preferred-height * self.grow;
+                                clip: true;
+                                opacity: self.grow;
+                                msg-row := VerticalLayout {
+                                    y: parent.height - self.preferred-height;
+                                    height: self.preferred-height;
+                                    padding-left: m.super-chat ? 12px : 0px;
+                                    padding-right: m.super-chat ? 12px : 0px;
+                                    padding-top: m.super-chat ? 8px : 4px;
+                                    padding-bottom: m.super-chat ? 10px : 4px;
+                                    spacing: 3px;
+                                    if m.super-chat: HorizontalLayout {
+                                        Text { text: "醒目留言"; font-size: 12px; font-weight: Theme.w-strong; color: Theme.accent; horizontal-stretch: 1; }
+                                        Text { text: m.price; font-size: 12px; color: Theme.accent; }
+                                    }
+                                HorizontalLayout {
+                                    spacing: 9px;
+                                    // Someone you follow.
+                                    if m.star: Text { text: "★"; font-size: 13px; color: Theme.accent; vertical-alignment: top; }
+                                    Text {
+                                        text: m.user;
+                                        font-size: 13px;
+                                        // Light theme uses deeper versions of the same hues.
+                                        color: [#93BDEE, #D8A1BF, #94CDBC, #D8B177, #ACACF3, #9EB8CE][m.hue]
+                                            .mix([#2F6DB5, #A8467A, #2E8B73, #9A6A18, #5656C8, #4C6F8C][m.hue], Theme.mix);
+                                        wrap: no-wrap;
+                                        overflow: elide;
+                                        max-width: 120px;
+                                        vertical-alignment: top;
+                                    }
+                                    Text {
+                                        text: m.text;
+                                        font-size: 14px;
+                                        color: m.color;
+                                        wrap: word-wrap;
+                                        horizontal-stretch: 1;
+                                    }
+                                    // ×38: how many times it was sent. Repeats only add to this
+                                    // count at the end of the line; nothing else on it moves.
+                                    if m.count > 1: Text {
+                                        // The first sender, and how many others said the same.
+                                        text: "等 " + m.count + " 人";
+                                        font-size: 14px;
+                                        color: Theme.dim;
+                                        vertical-alignment: top;
+                                        opacity: 0;
+                                        init => { self.opacity = 1; }
+                                        animate opacity { duration: 200ms; easing: ease-out; }
+                                    }
+                                }
+                                }
+                            }
+                        }
+                        // Over the list: why it is still, or that it is busy; and the
+                        // way back to the newest messages.
+                        if root.chat-held || root.chat-busy: Rectangle {
+                                y: 0;
+                                height: 28px;
+                                background: Theme.panel;
+                                Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+                                HorizontalLayout {
+                                    padding-left: 18px;
+                                    spacing: 7px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Rectangle { width: 6px; height: 6px; border-radius: 3px; background: root.chat-held ? Theme.muted : Theme.accent; }
+                                    }
+                                    Text {
+                                        text: root.chat-paused ? "已暂停滚动" : root.chat-held ? "已暂停，鼠标移开后继续" : "高峰中 · 每秒 " + root.chat-rate + " 条 · 已合并重复";
+                                        font-size: 12px;
+                                        color: Theme.muted;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        // Hover holds the list still; the wheel scrolls back through it. Above the
+                        // list, and the new-messages button inside it, so moving onto the
+                        // button still counts as hovering the list.
+                        TouchArea {
+                            x: 0; y: 0;
+                            width: parent.width;
+                            height: parent.height;
+                            changed has-hover => { root.list-hover = self.has-hover; }
+                            scroll-event(e) => {
+                                if (!root.chat-held) { return reject; }
+                                root.chat-lift = max(0px, min(max(0px, chat-stack.preferred-height - chat-area.height + 40px), root.chat-lift + e.delta-y));
+                                accept
+                            }
+                            if root.chat-held && root.chat-new > 0: Rectangle {
+                                width: nm.preferred-width + 40px;
+                                height: 34px;
+                                x: (parent.width - self.width) / 2;
+                                y: parent.height - 12px - self.height;
+                                border-radius: 17px;
+                                background: nta.pressed ? Theme.accent.darker(8%) : Theme.accent;
+                                drop-shadow-blur: 18px;
+                                drop-shadow-offset-y: 6px;
+                                drop-shadow-color: #00000080;
+                                nta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    changed has-hover => { root.pill-hover = self.has-hover; }
+                                    clicked => {
+                                        // The button goes away under the pointer, which is still on the list.
+                                        root.pill-hover = false;
+                                        root.list-hover = true;
+                                        root.chat-paused = false;
+                                        root.hover-skip = true;
+                                    }
+                                }
+                                nm := Text { text: "↓  " + root.chat-new + " 条新消息"; font-size: 13px; font-weight: Theme.w-strong; color: Theme.on-accent; }
+                            }
+                        }
+                    }
+                    // Clear, shield a word, pause scrolling.
+                    if root.side-tab == 0: Rectangle {
+                        height: 54px;
+                        Rectangle { x: 16px; width: parent.width - 32px; height: 1px; y: 0; background: Theme.border; }
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            spacing: 4px;
+                            VerticalLayout { alignment: center; IconButton { icon: Icons.trash; subtle: true; tip-start: true; tooltip: "清空当前消息"; clicked => { root.chat-clear(); } } }
+                            Rectangle {
+                                width: sh-btn.width;
+                                sh-btn := ChatFootButton {
+                                    icon: Icons.shield;
+                                    label: "屏蔽词";
+                                    clicked => { sh-popup.toggle(); }
+                                }
+                                sh-popup := Dropdown {
+                                    x: sh-btn.x;
+                                    y: sh-btn.y;
+                                    anchor-width: sh-btn.width;
+                                    anchor-height: sh-btn.height;
+                                    panel-width: 280px;
+                                    panel-height: 108px;
+                                    up: true;
+                                    VerticalLayout {
+                                        padding: 14px;
+                                        spacing: 10px;
+                                        Text { text: "隐藏包含这个词的弹幕和聊天"; font-size: 12px; color: Theme.muted; }
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            word := TextField {
+                                                horizontal-stretch: 1;
+                                                placeholder: "输入关键词，回车添加";
+                                                accepted(t) => {
+                                                    if (t != "") {
+                                                        Prefs.add-word(t);
+                                                        self.clear();
+                                                        sh-popup.close();
+                                                    }
+                                                }
+                                            }
+                                            PrimaryButton {
+                                                label: "添加";
+                                                clicked => {
+                                                    if (word.text != "") {
+                                                        Prefs.add-word(word.text);
+                                                        word.clear();
+                                                        sh-popup.close();
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            VerticalLayout { alignment: center; ChatFootButton {
+                                icon: root.chat-paused ? Icons.play : Icons.pause;
+                                label: root.chat-paused ? "恢复滚动" : "暂停滚动";
+                                clicked => {
+                                    root.chat-paused = !root.chat-paused;
+                                    root.chat-pause-changed();
+                                }
+                            } }
+                        }
+                    }
+                }
+            }
+            }
+        }
+    }
+
+}

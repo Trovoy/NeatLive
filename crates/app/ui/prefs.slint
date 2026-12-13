@@ -1,0 +1,133 @@
+// User preferences shared by the settings page, the room and Rust.
+
+// A platform in the order/visibility list.
+export struct SiteRow {
+    name: string,
+    shown: bool,
+}
+
+// A device found on the local network.
+export struct SyncDevice {
+    name: string,
+    detail: string,
+    address: string,
+}
+
+export global Prefs {
+    // 0 highest, 1 middle, 2 lowest
+    in-out property <int> quality-pref: 0;
+    in-out property <bool> hwdec: true;
+    // 0 fit, 1 stretch, 2 fill (crop)
+    in-out property <int> aspect: 0;
+    in-out property <bool> dm-stroke: true;
+    in-out property <bool> shield-on: true;
+    in property <[string]> shield-words;
+    in property <[string]> shield-users;
+    in-out property <bool> auto-exit: false;
+    in-out property <int> auto-exit-index: 1;
+    in-out property <bool> follow-auto: true;
+    in-out property <int> follow-interval-index: 1;
+    in-out property <bool> remember-window: true;
+    in-out property <string> mpv-options;
+    in property <string> version;
+    // Bilibili account
+    in property <bool> bili-logged;
+    in property <string> bili-name;
+    in property <image> bili-face;
+    in property <bool> bili-has-face;
+    // QR login dialog, shared by Bilibili and Douyu
+    in property <string> qr-site: "哔哩哔哩";
+    in-out property <bool> qr-open;
+    in property <image> qr-image;
+    in property <bool> qr-ready;
+    in property <string> qr-status;
+    in property <bool> qr-expired;
+    callback bili-login();
+    callback bili-logout();
+    callback qr-refresh();
+    callback qr-close();
+    // Douyu, Douyin and Kuaishou accounts: one summary line each, "" when not set
+    in property <string> douyu-account;
+    in property <string> douyin-account;
+    in property <string> kuaishou-account;
+    callback douyu-login();
+    callback account-clear(string);
+    // Douyin / Kuaishou login in the official web page (a WebView2 window).
+    // The site whose login window is open, or "".
+    in property <string> web-login-site;
+    callback web-login(string);
+    // Cookie paste dialog. site is "douyu", "douyin" or "kuaishou".
+    in-out property <string> cookie-site;
+    in property <string> cookie-error;
+    callback cookie-edit(string);
+    callback cookie-save(string);
+    callback cookie-open-web();
+    in-out property <bool> live-notify: true;
+    in property <[string]> tags;
+    // Platform tabs: order and visibility
+    in property <[SiteRow]> site-rows;
+    // Watching together: 0 none, 1 small, 2 large gap between pictures
+    in-out property <int> multi-gap: 1;
+    // Appearance follows the Windows light/dark setting
+    in-out property <bool> theme-follow;
+    // Sidebar shows icons only (saved on exit)
+    in-out property <bool> sidebar-collapsed;
+    // Settings: the section shown, the search text and which sections match it.
+    in-out property <int> settings-page;
+    in-out property <string> settings-query;
+    in property <[bool]> settings-hits: [true, true, true, true, true, true, true, true, true];
+    callback settings-search(string);
+    // Home cards show the anchor avatar beside the title.
+    in-out property <bool> show-avatar: true;
+    in-out property <bool> always-on-top;
+    callback always-on-top-changed();
+    // Index into the accent swatches (see Theme.accent-base).
+    in-out property <int> accent-index;
+    callback accent-changed(int);
+    // The 正在直播 list in the sidebar is folded away.
+    in-out property <bool> live-list-folded;
+    // Close button: hide to the tray (true) or quit
+    in-out property <bool> close-to-tray: true;
+    callback theme-follow-changed();
+    // Diagnostics and graphics
+    in-out property <bool> debug-log;
+    in property <string> log-status;
+    in-out property <int> gpu-pref;
+    callback debug-log-changed(bool);
+    callback open-log-folder();
+    callback gpu-pref-changed();
+    callback multi-gap-changed();
+    callback site-move(int, int);
+    callback site-toggle(int, bool);
+    callback add-tag(string);
+    callback remove-tag(int);
+    // Backup & sync
+    in-out property <string> dav-url;
+    in-out property <string> dav-user;
+    in-out property <string> dav-pass;
+    in property <string> sync-status;
+    in property <bool> sync-busy;
+    callback export-data();
+    callback import-data();
+    callback dav-upload();
+    callback dav-download();
+    // LAN device sync, compatible with the original app
+    in-out property <bool> lan-on;
+    in property <string> lan-self;
+    // QR code the phone app can scan: this machine's address
+    in property <image> lan-qr;
+    in property <bool> lan-qr-ready;
+    in property <[SyncDevice]> lan-devices;
+    in-out property <bool> sync-overwrite;
+    in property <string> device-status;
+    in property <bool> device-busy;
+    callback lan-toggled(bool);
+    callback lan-rescan();
+    callback lan-send(string);
+    callback player-changed();
+    callback timers-changed();
+    callback add-word(string);
+    callback remove-word(int);
+    callback add-user(string);
+    callback remove-user(int);
+}

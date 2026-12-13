@@ -1,0 +1,44 @@
+<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8"><title>SimpleLive 图标方案</title>
+<style>
+body{margin:0;font:14px "Microsoft YaHei UI",sans-serif;background:#141416;color:#E8E8EA;padding:28px 32px}
+h1{font:700 24px Georgia,serif;margin:0 0 4px}.sub{color:#9A9AA2;margin:0 0 22px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.card{background:#1E1E22;border:1px solid #2C2C31;border-radius:14px;overflow:hidden}
+.hero{display:flex}.hero div{flex:1;display:flex;justify-content:center;padding:20px 0}
+.hero .dk{background:#202024}.hero .lt{background:#F3F3F5}
+.hero img{width:120px;height:120px}
+.sizes{display:flex;align-items:flex-end;gap:14px;padding:12px 16px}
+.sizes.lt{background:#F3F3F5}
+.sizes span{font-size:11px;color:#8A8A92;display:block;text-align:center}
+.bar{display:flex;gap:6px;padding:8px 12px;background:#202020;border-top:1px solid #2C2C31}
+.bar.lt{background:#EEEEF0}
+.bar i{display:flex;width:40px;height:40px;align-items:center;justify-content:center;border-radius:4px}
+.bar i.on{background:rgba(255,255,255,.08)}.bar.lt i.on{background:rgba(0,0,0,.06)}
+.bar img{width:24px;height:24px}
+.txt{padding:12px 16px 16px}.txt b{font-size:16px}.txt p{margin:6px 0 0;color:#A8A8B0;line-height:1.55}
+.zoom{image-rendering:pixelated;width:48px;height:48px;display:block}
+</style></head><body>
+<h1>SimpleLive 图标方案 · 第二轮</h1>
+<p class="sub">每个方案：大图（深/浅背景）、实际尺寸 48/32/24/16（24 和 16 用加粗简化版）、16px 按像素放大、任务栏模拟（深/浅）。</p>
+<div class="grid" id="g"></div>
+<script>
+const items=[
+ ["e-porcelain.svg","E · 瓷白彩光","白底，播放键用粉→紫→蓝的渐变，带一点彩色投影。干净、现代，像 macOS 上的精致小工具，在深色任务栏上最跳。"],
+ ["f-bubble.svg","F · 弹幕气泡","青绿渐变底，白色对话气泡里放播放键，意思是“看直播 + 看弹幕”。颜色清爽，和别的直播软件不撞色。"],
+ ["g-stack.svg","G · 多平台叠层","深蓝底，三张叠起来的卡片（粉、黄、白），最前面一张有播放键，表示把好几个平台聚在一起看。最能说明这个软件是干什么的。"],
+ ["h-colorful.svg","H · 彩色弹幕","深紫底，白色播放键，左边飘过粉、蓝、黄三条彩色弹幕。活泼一些，弹幕本来就是五颜六色的。"],
+ ["i-minimal.svg","I · 极简黑","深灰黑底，白色播放键，右上角一个带光晕的红色“直播中”圆点。最克制、最耐看，和深色界面最搭。"],
+ ["j-sunset.svg","J · 日落渐变","珊瑚橙→玫红→紫的大渐变底，白色播放键。比纯橙更鲜亮有层次，在任务栏很醒目。缺点：只有播放键，图形本身比较普通。"]];
+const g=document.getElementById('g');
+for(const [f,t,d] of items){
+ const sm=f.replace(".svg","-s.svg");const s=[48,32,24,16].map(n=>`<div><img src="${n<=24?sm:f}" width=${n} height=${n}><span>${n}</span></div>`).join('');
+ const bar=c=>`<div class="bar ${c}"><i><img src="d-tv.svg" style="opacity:.0"></i><i class="on"><img src="${sm}"></i><i></i><i></i></div>`;
+ g.insertAdjacentHTML('beforeend',`<div class="card">
+ <div class="hero"><div class="dk"><img src="${f}"></div><div class="lt"><img src="${f}"></div></div>
+ <div class="sizes">${s}<div><canvas class="zoom" data-src="${sm}" width=16 height=16></canvas><span>16 放大</span></div></div>
+ <div class="sizes lt">${s}</div>
+ ${bar('')}${bar('lt')}
+ <div class="txt"><b>${t}</b><p>${d}</p></div></div>`);
+}
+document.querySelectorAll("canvas.zoom").forEach(c=>{const i=new Image();i.onload=()=>c.getContext("2d").drawImage(i,0,0,16,16);i.src=c.dataset.src;});
+</script></body></html>
