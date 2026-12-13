@@ -1,0 +1,42 @@
+name: 问题反馈
+description: 软件出错、闪退、播放不了、弹幕连不上等
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **请不要贴出账号 Cookie、WebDAV 密码、私人直播源地址。** 附日志前先看一遍，日志里的网址参数和 Cookie 已经自动隐去，但仍请检查。
+        安全问题请走 Security → Report a vulnerability，不要在这里公开。
+  - type: input
+    id: version
+    attributes:
+      label: NeatLive 版本
+      description: 设置 → 关于 里可以看到
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows 版本和显卡
+      placeholder: Windows 11 24H2，NVIDIA RTX 4070
+    validations:
+      required: true
+  - type: dropdown
+    id: site
+    attributes:
+      label: 哪个平台
+      multiple: true
+      options: [虎牙, 斗鱼, 哔哩哔哩, 抖音, 快手, 电视直播源, 与平台无关]
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么，怎么复现
+      description: 尽量写出步骤。房间号可以写，方便复现。
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: 日志（可选）
+      description: 设置里打开“记录调试日志”，复现一次，日志在 %APPDATA%\NeatLive\logs
+      render: text

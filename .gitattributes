@@ -1,0 +1,8 @@
+# Text files are stored with LF and checked out with LF on every system, so
+# nobody's editor or git settings turn a one-line change into a whole-file diff.
+* text=auto eol=lf
+
+*.png binary
+*.ico binary
+*.dll binary
+*.exe binary

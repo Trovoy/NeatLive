@@ -6,3 +6,5 @@ target/
 node_modules/
 # Private notes for this checkout only.
 *.local.md
+# Release packages made by tools/package-release.ps1
+/dist/
