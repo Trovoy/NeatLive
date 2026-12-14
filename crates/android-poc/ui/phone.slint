@@ -30,6 +30,15 @@ export struct Entry {
     live: int,
 }
 
+// One area in the 分类 grid.
+export struct AreaTile {
+    name: string,
+    pic: image,
+    has-pic: bool,
+    initial: string,
+    tint: color,
+}
+
 export struct Dm { text: string, color: color, lane: int, start: int }
 export struct Line { user: string, text: string, hue: int, system: bool }
 
@@ -219,6 +228,156 @@ component LiveDot inherits HorizontalLayout {
     Label { text: "直播中"; font-size: root.font-size; ink: Theme.player-text; }
 }
 
+// Platform tabs with the line under them (home, 分类, search).
+component SiteTabs inherits Rectangle {
+    in property <[string]> sites;
+    in-out property <int> index;
+    callback selected(int);
+    height: 41px;
+    HorizontalLayout {
+        x: 16px;
+        spacing: 22px;
+        alignment: start;
+        for s[i] in root.sites: UnderlineTab {
+            label: s;
+            selected: i == root.index;
+            clicked => {
+                if root.index != i {
+                    root.index = i;
+                    root.selected(i);
+                }
+            }
+        }
+    }
+    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+}
+
+// Two columns of room cards that ask for more near the end (home, an area,
+// room search). Bumping epoch scrolls back to the top.
+component CardGrid inherits Rectangle {
+    in property <[Card]> cards;
+    in property <string> status;
+    in property <length> bottom-space;
+    in property <int> epoch;
+    callback open(int);
+    callback more();
+    property <length> cw: (self.width - 32px - 12px) / 2;
+    property <length> ch: self.cw * 9 / 16 + 42px;
+    changed epoch => { fl.content-y = 0; }
+    fl := Flickable {
+        content-height: ceil(root.cards.length / 2) * (root.ch + 18px) + root.bottom-space;
+        changed content-y => {
+            if -self.content-y + self.height > self.content-height - 600px { root.more(); }
+        }
+        for c[i] in root.cards: PhoneCard {
+            x: 16px + mod(i, 2) * (root.cw + 12px);
+            y: 4px + floor(i / 2) * (root.ch + 18px);
+            width: root.cw;
+            card: c;
+            clicked => { root.open(i); }
+        }
+    }
+    if root.cards.length == 0: Text {
+        y: 110px;
+        height: 40px;
+        x: 32px;
+        width: parent.width - 64px;
+        text: root.status;
+        color: Theme.muted;
+        font-size: 14px;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+}
+
+// A group of areas: a capsule, filled when chosen.
+component Chip inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+    callback clicked;
+    width: l.width + 28px;
+    height: 34px;
+    border-radius: 17px;
+    background: root.selected ? Theme.accent-soft : transparent;
+    border-width: root.selected ? 0 : 1px;
+    border-color: #FFFFFF1F;
+    l := Label {
+        text: root.label;
+        font-size: 13px;
+        font-weight: root.selected ? Theme.w-strong : 450;
+        ink: root.selected ? Theme.accent : Theme.lite;
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+// One area: its picture (or first letter) and name.
+component AreaTileView inherits Rectangle {
+    in property <AreaTile> tile;
+    callback clicked;
+    height: 96px;
+    border-radius: 12px;
+    ta := TouchArea { clicked => { root.clicked(); } }
+    background: ta.pressed ? Theme.hover : transparent;
+    VerticalLayout {
+        alignment: center;
+        spacing: 8px;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 52px;
+                height: 52px;
+                border-radius: 14px;
+                clip: true;
+                background: root.tile.has-pic ? Theme.raised : root.tile.tint;
+                if !root.tile.has-pic: Text { text: root.tile.initial; font-size: 19px; font-weight: Theme.w-strong; color: #2A2622; }
+                if root.tile.has-pic: Image { width: parent.width; height: parent.height; source: root.tile.pic; image-fit: cover; }
+            }
+        }
+        Text {
+            text: root.tile.name;
+            font-size: 12px;
+            color: Theme.text;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+// Search for live rooms, or for streamers (live or not), as on the desktop.
+component SearchKind inherits Rectangle {
+    in-out property <bool> anchors;
+    callback changed-to(bool);
+    width: 150px;
+    height: 36px;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.panel;
+    HorizontalLayout {
+        padding: 3px;
+        spacing: 2px;
+        for label[i] in ["直播间", "主播"]: Rectangle {
+            property <bool> on: (i == 1) == root.anchors;
+            border-radius: 7px;
+            background: on ? Theme.raised : transparent;
+            TouchArea {
+                clicked => {
+                    if !parent.on {
+                        root.anchors = i == 1;
+                        root.changed-to(i == 1);
+                    }
+                }
+            }
+            Label {
+                text: label;
+                font-size: 13px;
+                font-weight: on ? Theme.w-strong : Theme.w-normal;
+                ink: on ? Theme.text : Theme.muted;
+            }
+        }
+    }
+}
+
 component EntryRow inherits Rectangle {
     in property <Entry> entry;
     in property <bool> show-live;
@@ -315,14 +474,38 @@ component ListPage inherits Rectangle {
 }
 
 export component PhoneApp inherits Window {
-    // 0 home, 1 room.
+    // 0 the tabs, 1 room, 2 search.
     in-out property <int> page;
+    // The page leaving the room returns to.
+    in-out property <int> back-page;
     in-out property <int> nav;
     // Home.
     in property <[string]> sites;
     in-out property <int> site;
     in property <[Card]> cards;
     in property <string> home-status;
+    in property <int> home-epoch;
+    // 分类: groups of areas on one platform, then one area's rooms.
+    in-out property <int> cat-site;
+    in property <[string]> groups;
+    in-out property <int> group;
+    in property <[AreaTile]> subs;
+    in property <string> cat-status;
+    // The open area's name; empty shows the areas.
+    in-out property <string> area;
+    in property <string> area-sub;
+    in property <[Card]> area-cards;
+    in property <string> area-status;
+    in property <int> area-epoch;
+    // Search.
+    in-out property <string> search-text;
+    in-out property <int> search-site;
+    in-out property <bool> search-anchors;
+    in property <[Card]> search-cards;
+    in property <[Entry]> search-rows;
+    in property <string> search-status: "输入关键词，搜索直播间或主播";
+    in property <string> search-count;
+    in property <int> search-epoch;
     // Room.
     in property <string> room-title;
     in property <string> room-user;
@@ -380,6 +563,16 @@ export component PhoneApp inherits Window {
     callback set-fullscreen(bool);
     callback clear-chat();
     callback soon(string);
+    callback cat-select-site(int);
+    callback select-group(int);
+    callback open-area(int);
+    callback area-more();
+    callback area-refresh();
+    callback open-area-room(int);
+    callback do-search();
+    callback search-more();
+    callback open-search-room(int);
+    callback open-search-anchor(int);
     callback toggle-follow();
     callback open-follow(int);
     callback open-history(int);
@@ -387,6 +580,8 @@ export component PhoneApp inherits Window {
     callback clear-history();
     callback nav-changed(int);
     changed nav => { root.clear-armed = false; root.nav-changed(root.nav); }
+    // The Back key reaches `keys` only while it (not a text box) has focus.
+    changed page => { if root.page != 2 { keys.focus(); } }
 
     title: "NeatLive";
     // Transparent in the room while video plays: mpv draws underneath first.
@@ -398,6 +593,8 @@ export component PhoneApp inherits Window {
         if root.menu != 0 { root.menu = 0; return true; }
         if root.page == 1 && root.wide { root.set-fullscreen(false); return true; }
         if root.page == 1 { root.leave-room(); return true; }
+        if root.page == 2 { root.page = 0; return true; }
+        if root.nav == 2 && root.area != "" { root.area = ""; return true; }
         if root.nav != 0 { root.nav = 0; return true; }
         return false;
     }
@@ -415,7 +612,7 @@ export component PhoneApp inherits Window {
             Rectangle {
                 y: root.top-inset;
                 height: 48px;
-                Text {
+                if !(root.nav == 2 && root.area != ""): Text {
                     x: 16px;
                     text: root.nav == 0 ? "推荐直播" : ["推荐直播", "关注", "分类", "历史", "我的"][root.nav];
                     font-size: 24px;
@@ -423,30 +620,41 @@ export component PhoneApp inherits Window {
                     color: Theme.text;
                     vertical-alignment: center;
                 }
-                if root.nav == 0: IconTap {
+                if root.nav == 0 || (root.nav == 2 && root.area == ""): IconTap {
                     x: parent.width - self.width - 3px;
                     d: Icons.search;
-                    clicked => { root.soon("搜索"); }
+                    clicked => {
+                        root.search-site = root.nav == 2 ? root.cat-site : root.site;
+                        root.page = 2;
+                    }
+                }
+                if root.nav == 2 && root.area != "": Rectangle {
+                    IconTap { x: 4px; d: Icons.back; size: 22px; weight: 2px; ink: Theme.text; clicked => { root.area = ""; } }
+                    VerticalLayout {
+                        x: 48px;
+                        width: parent.width - 48px - 50px;
+                        alignment: center;
+                        Text { text: root.area; font-size: 20px; font-weight: Theme.w-strong; color: Theme.text; overflow: elide; }
+                        Text { text: root.area-sub; font-size: 12px; color: Theme.muted; overflow: elide; }
+                    }
+                    IconTap {
+                        x: parent.width - self.width - 3px;
+                        d: Icons.refresh;
+                        size: 18px;
+                        ink: Theme.muted;
+                        clicked => { root.area-refresh(); }
+                    }
                 }
             }
             if root.nav == 0: homebody := Rectangle {
                 y: root.top-inset + 54px;
                 height: parent.height - self.y;
                 // Platform tabs.
-                Rectangle {
+                SiteTabs {
                     y: 0;
-                    height: 41px;
-                    HorizontalLayout {
-                        x: 16px;
-                        spacing: 22px;
-                        alignment: start;
-                        for s[i] in root.sites: UnderlineTab {
-                            label: s;
-                            selected: i == root.site;
-                            clicked => { if root.site != i { root.site = i; root.select-site(i); } }
-                        }
-                    }
-                    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+                    sites: root.sites;
+                    index <=> root.site;
+                    selected(i) => { root.select-site(i); }
                 }
                 // Area filter and refresh.
                 Rectangle {
@@ -458,7 +666,15 @@ export component PhoneApp inherits Window {
                         text: "全部分区";
                         d: Icons.grid;
                         icon-size: 16px;
-                        clicked => { root.soon("分区筛选"); }
+                        clicked => {
+                            if root.cat-site != root.site {
+                                root.cat-site = root.site;
+                                root.group = 0;
+                                root.cat-select-site(root.site);
+                            }
+                            root.area = "";
+                            root.nav = 2;
+                        }
                     }
                     IconTap {
                         x: parent.width - self.width;
@@ -469,31 +685,15 @@ export component PhoneApp inherits Window {
                         clicked => { root.refresh(); }
                     }
                 }
-                // Two-column card grid.
-                property <length> cw: (self.width - 32px - 12px) / 2;
-                property <length> ch: self.cw * 9 / 16 + 42px;
-                grid := Flickable {
+                CardGrid {
                     y: 89px;
                     height: parent.height - self.y;
-                    content-height: ceil(root.cards.length / 2) * (homebody.ch + 18px) + 110px + root.bottom-inset;
-                    changed content-y => {
-                        if -self.content-y + self.height > self.content-height - 600px { root.load-more(); }
-                    }
-                    for c[i] in root.cards: PhoneCard {
-                        x: 16px + mod(i, 2) * (homebody.cw + 12px);
-                        y: 4px + floor(i / 2) * (homebody.ch + 18px);
-                        width: homebody.cw;
-                        card: c;
-                        clicked => { root.open-room(i); }
-                    }
-                }
-                if root.cards.length == 0: Text {
-                    y: 200px;
-                    height: 40px;
-                    text: root.home-status;
-                    color: Theme.muted;
-                    font-size: 14px;
-                    horizontal-alignment: center;
+                    cards: root.cards;
+                    status: root.home-status;
+                    epoch: root.home-epoch;
+                    bottom-space: 110px + root.bottom-inset;
+                    open(i) => { root.open-room(i); }
+                    more => { root.load-more(); }
                 }
             }
             if root.nav == 1: ListPage {
@@ -528,7 +728,77 @@ export component PhoneApp inherits Window {
                 running: root.clear-armed;
                 triggered => { root.clear-armed = false; }
             }
-            if root.nav == 2 || root.nav == 4: Text {
+            // 分类: the areas of one platform, by group.
+            if root.nav == 2 && root.area == "": catbody := Rectangle {
+                y: root.top-inset + 54px;
+                height: parent.height - self.y;
+                property <length> tw: (self.width - 24px) / 4;
+                SiteTabs {
+                    y: 0;
+                    sites: root.sites;
+                    index <=> root.cat-site;
+                    selected(i) => {
+                        root.group = 0;
+                        root.cat-select-site(i);
+                    }
+                }
+                Flickable {
+                    y: 53px;
+                    height: 34px;
+                    content-width: chips.preferred-width + 32px;
+                    chips := HorizontalLayout {
+                        x: 16px;
+                        spacing: 8px;
+                        for g[i] in root.groups: Chip {
+                            label: g;
+                            selected: i == root.group;
+                            clicked => {
+                                if root.group != i {
+                                    root.group = i;
+                                    root.select-group(i);
+                                }
+                            }
+                        }
+                    }
+                }
+                Flickable {
+                    y: 99px;
+                    height: parent.height - self.y;
+                    content-height: ceil(root.subs.length / 4) * 102px + 110px + root.bottom-inset;
+                    for s[i] in root.subs: AreaTileView {
+                        x: 12px + mod(i, 4) * catbody.tw;
+                        y: floor(i / 4) * 102px;
+                        width: catbody.tw;
+                        tile: s;
+                        clicked => { root.open-area(i); }
+                    }
+                }
+                if root.subs.length == 0: Text {
+                    y: 200px;
+                    height: 40px;
+                    text: root.cat-status;
+                    color: Theme.muted;
+                    font-size: 14px;
+                    horizontal-alignment: center;
+                }
+            }
+            // The live rooms of one area.
+            if root.nav == 2 && root.area != "": Rectangle {
+                y: root.top-inset + 62px;
+                height: 1px;
+                background: Theme.border;
+            }
+            if root.nav == 2 && root.area != "": CardGrid {
+                y: root.top-inset + 66px;
+                height: parent.height - self.y;
+                cards: root.area-cards;
+                status: root.area-status;
+                epoch: root.area-epoch;
+                bottom-space: 110px + root.bottom-inset;
+                open(i) => { root.open-area-room(i); }
+                more => { root.area-more(); }
+            }
+            if root.nav == 4: Text {
                 text: "这一页还在做";
                 color: Theme.muted;
                 font-size: 14px;
@@ -557,6 +827,140 @@ export component PhoneApp inherits Window {
                     NavTab { label: "分类"; d: Icons.grid; selected: root.nav == 2; clicked => { root.nav = 2; } }
                     NavTab { label: "历史"; d: Icons.clock; selected: root.nav == 3; clicked => { root.nav = 3; } }
                     NavTab { label: "我的"; d: Icons.user; selected: root.nav == 4; clicked => { root.nav = 4; } }
+                }
+            }
+        }
+
+        // ---------------- Search ----------------
+        if root.page == 2: Rectangle {
+            background: Theme.bg;
+            // Typing starts at once on a fresh search; back from a room, the results stay in view.
+            init => { if root.search-text == "" { input.focus(); } }
+            // Back and the search box.
+            Rectangle {
+                y: root.top-inset;
+                height: 48px;
+                IconTap { x: 4px; d: Icons.back; size: 22px; weight: 2px; ink: Theme.text; clicked => { root.page = 0; } }
+                Rectangle {
+                    x: 48px;
+                    width: parent.width - 48px - 16px;
+                    height: 40px;
+                    border-radius: 12px;
+                    background: Theme.panel;
+                    border-width: 1px;
+                    border-color: input.has-focus ? Theme.accent.transparentize(0.4) : Theme.border;
+                    TouchArea { clicked => { input.focus(); } }
+                    Icon { x: 12px; d: Icons.search; size: 18px; color: Theme.muted; }
+                    if root.search-text == "" && input.preedit-text == "": Text {
+                        x: 38px;
+                        height: parent.height;
+                        text: "搜索直播间或主播";
+                        color: Theme.dim;
+                        font-size: 15px;
+                        vertical-alignment: center;
+                    }
+                    // Back while typing leaves search (the keyboard has already gone).
+                    FocusScope {
+                        x: 38px;
+                        width: parent.width - 38px - (root.search-text != "" ? 36px : 12px);
+                        key-pressed(e) => {
+                            if e.text == Key.Back {
+                                keys.focus();
+                                root.back();
+                                return accept;
+                            }
+                            return reject;
+                        }
+                        input := TextInput {
+                            width: parent.width;
+                            height: parent.height;
+                            vertical-alignment: center;
+                            font-size: 15px;
+                            color: Theme.text;
+                            single-line: true;
+                            selection-background-color: self.preedit-text != "" ? transparent : Theme.accent-soft;
+                            selection-foreground-color: Theme.text;
+                            text <=> root.search-text;
+                            accepted => {
+                                keys.focus();
+                                root.do-search();
+                            }
+                        }
+                    }
+                    if root.search-text != "": IconTap {
+                        x: parent.width - 36px;
+                        width: 34px;
+                        height: 34px;
+                        d: Icons.close;
+                        size: 16px;
+                        weight: 2px;
+                        ink: Theme.muted;
+                        clicked => {
+                            root.search-text = "";
+                            input.focus();
+                        }
+                    }
+                }
+            }
+            SiteTabs {
+                y: root.top-inset + 58px;
+                sites: root.sites;
+                index <=> root.search-site;
+                selected(i) => { if root.search-text != "" { root.do-search(); } }
+            }
+            // Rooms or streamers, and how many were found.
+            SearchKind {
+                x: 16px;
+                y: root.top-inset + 111px;
+                anchors <=> root.search-anchors;
+                changed-to(a) => { if root.search-text != "" { root.do-search(); } }
+            }
+            Text {
+                x: parent.width - 16px - self.width;
+                y: root.top-inset + 111px;
+                height: 36px;
+                text: root.search-count;
+                font-size: 12px;
+                color: Theme.dim;
+                vertical-alignment: center;
+            }
+            if !root.search-anchors: CardGrid {
+                y: root.top-inset + 153px;
+                height: parent.height - self.y;
+                cards: root.search-cards;
+                status: root.search-status;
+                epoch: root.search-epoch;
+                bottom-space: 24px + root.bottom-inset;
+                open(i) => { root.open-search-room(i); }
+                more => { root.search-more(); }
+            }
+            if root.search-anchors: Rectangle {
+                y: root.top-inset + 153px;
+                height: parent.height - self.y;
+                Flickable {
+                    content-height: root.search-rows.length * 68px + 24px + root.bottom-inset;
+                    changed content-y => {
+                        if -self.content-y + self.height > self.content-height - 400px { root.search-more(); }
+                    }
+                    VerticalLayout {
+                        alignment: start;
+                        for e[i] in root.search-rows: EntryRow {
+                            entry: e;
+                            show-live: true;
+                            clicked => { root.open-search-anchor(i); }
+                        }
+                    }
+                }
+                if root.search-rows.length == 0: Text {
+                    y: 110px;
+                    height: 40px;
+                    x: 32px;
+                    width: parent.width - 64px;
+                    text: root.search-status;
+                    color: Theme.muted;
+                    font-size: 14px;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
                 }
             }
         }

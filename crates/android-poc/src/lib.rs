@@ -14,7 +14,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use live_core::{DanmakuEvent, LiveMessage, LivePlayQuality, LiveRoomDetail, LiveRoomItem, LiveSite};
+use live_core::{
+    DanmakuEvent, LiveAnchorItem, LiveCategory, LiveMessage, LivePlayQuality, LiveRoomDetail, LiveRoomItem, LiveSite,
+    LiveSubCategory, PageResult,
+};
 use mpv_player::{Event, Player};
 use neat_shared::fmt::{format_online, name_hue, short_name, tint_for};
 use neat_shared::images;
@@ -45,6 +48,56 @@ thread_local! {
     static APP: RefCell<Option<Rc<App>>> = const { RefCell::new(None) };
 }
 
+// The three lists of rooms: home, the open area, search results.
+const HOME: usize = 0;
+const AREA: usize = 1;
+const SEARCH: usize = 2;
+
+/// What a feed lists.
+#[derive(Clone)]
+enum Source {
+    Recommend,
+    Area(LiveSubCategory),
+    Rooms(String),
+    Anchors(String),
+}
+
+enum Fetched {
+    Rooms(PageResult<LiveRoomItem>),
+    Anchors(PageResult<LiveAnchorItem>),
+}
+
+/// A list of rooms (or, for a streamer search, anchors) loaded a page at a time.
+struct Feed {
+    cards: Rc<VecModel<Card>>,
+    items: RefCell<Vec<LiveRoomItem>>,
+    rows: Rc<VecModel<Entry>>,
+    anchors: RefCell<Vec<LiveAnchorItem>>,
+    site: RefCell<Option<Arc<dyn LiveSite>>>,
+    source: RefCell<Source>,
+    page: Cell<u32>,
+    has_more: Cell<bool>,
+    loading: Cell<bool>,
+    gen: Arc<AtomicU64>,
+}
+
+impl Feed {
+    fn new() -> Self {
+        Self {
+            cards: Rc::new(VecModel::default()),
+            items: RefCell::default(),
+            rows: Rc::new(VecModel::default()),
+            anchors: RefCell::default(),
+            site: RefCell::default(),
+            source: RefCell::new(Source::Recommend),
+            page: Cell::new(0),
+            has_more: Cell::new(false),
+            loading: Cell::new(false),
+            gen: Arc::default(),
+        }
+    }
+}
+
 struct Room {
     site: Arc<dyn LiveSite>,
     detail: LiveRoomDetail,
@@ -57,13 +110,12 @@ struct App {
     ui: slint::Weak<PhoneApp>,
     android: slint::android::AndroidApp,
     sites: Vec<Arc<dyn LiveSite>>,
-    // Home.
-    cards: Rc<VecModel<Card>>,
-    items: RefCell<Vec<LiveRoomItem>>,
-    page: Cell<u32>,
-    has_more: Cell<bool>,
-    loading: Cell<bool>,
-    home_gen: Arc<AtomicU64>,
+    feeds: [Feed; 3],
+    // 分类: each platform's groups, asked once.
+    cats: RefCell<HashMap<String, Vec<LiveCategory>>>,
+    cat_gen: Arc<AtomicU64>,
+    subs: Rc<VecModel<AreaTile>>,
+    pics_gen: Arc<AtomicU64>,
     // Room.
     room: RefCell<Option<Room>>,
     room_gen: Arc<AtomicU64>,
@@ -107,12 +159,11 @@ fn android_main(android: slint::android::AndroidApp) {
     let app = Rc::new(App {
         ui: ui.as_weak(),
         android,
-        cards: Rc::new(VecModel::default()),
-        items: RefCell::default(),
-        page: Cell::new(0),
-        has_more: Cell::new(true),
-        loading: Cell::new(false),
-        home_gen: Arc::default(),
+        feeds: [Feed::new(), Feed::new(), Feed::new()],
+        cats: RefCell::default(),
+        cat_gen: Arc::default(),
+        subs: Rc::new(VecModel::default()),
+        pics_gen: Arc::default(),
         room: RefCell::default(),
         room_gen: Arc::default(),
         danmaku_task: RefCell::default(),
@@ -140,7 +191,11 @@ fn android_main(android: slint::android::AndroidApp) {
 
     let names: Vec<SharedString> = app.sites.iter().map(|s| short_name(s.id()).into()).collect();
     ui.set_sites(ModelRc::new(VecModel::from(names)));
-    ui.set_cards(app.cards.clone().into());
+    ui.set_cards(app.feeds[HOME].cards.clone().into());
+    ui.set_area_cards(app.feeds[AREA].cards.clone().into());
+    ui.set_search_cards(app.feeds[SEARCH].cards.clone().into());
+    ui.set_search_rows(app.feeds[SEARCH].rows.clone().into());
+    ui.set_subs(app.subs.clone().into());
     ui.set_danmaku(app.dm.clone().into());
     ui.set_chat(app.chat.clone().into());
     ui.set_home_status("正在加载…".into());
@@ -149,13 +204,33 @@ fn android_main(android: slint::android::AndroidApp) {
     neat_shared::store::set_reporter(|msg| on_ui(move |app| app.toast(&msg)));
 
     let a = app.clone();
-    ui.on_select_site(move |_| a.load_home(true));
+    ui.on_select_site(move |_| a.load_home());
     let a = app.clone();
-    ui.on_refresh(move || a.load_home(true));
+    ui.on_refresh(move || a.load_home());
     let a = app.clone();
-    ui.on_load_more(move || a.load_home(false));
+    ui.on_load_more(move || a.load_more(HOME));
     let a = app.clone();
-    ui.on_open_room(move |i| a.open_room(i as usize));
+    ui.on_open_room(move |i| a.open_card(HOME, i as usize));
+    let a = app.clone();
+    ui.on_cat_select_site(move |_| a.show_categories());
+    let a = app.clone();
+    ui.on_select_group(move |_| a.show_subs());
+    let a = app.clone();
+    ui.on_open_area(move |i| a.open_area(i as usize));
+    let a = app.clone();
+    ui.on_area_more(move || a.load_more(AREA));
+    let a = app.clone();
+    ui.on_area_refresh(move || a.restart_feed(AREA));
+    let a = app.clone();
+    ui.on_open_area_room(move |i| a.open_card(AREA, i as usize));
+    let a = app.clone();
+    ui.on_do_search(move || a.search());
+    let a = app.clone();
+    ui.on_search_more(move || a.load_more(SEARCH));
+    let a = app.clone();
+    ui.on_open_search_room(move |i| a.open_card(SEARCH, i as usize));
+    let a = app.clone();
+    ui.on_open_search_anchor(move |i| a.open_search_anchor(i as usize));
     let a = app.clone();
     ui.on_leave_room(move || a.leave_room());
     let a = app.clone();
@@ -193,6 +268,11 @@ fn android_main(android: slint::android::AndroidApp) {
             a.rebuild_follows();
             a.refresh_follow_status();
         }
+        2 => {
+            if a.ui.upgrade().is_some_and(|u| u.get_groups().row_count() == 0) {
+                a.show_categories();
+            }
+        }
         3 => a.rebuild_history(),
         _ => {}
     });
@@ -212,7 +292,7 @@ fn android_main(android: slint::android::AndroidApp) {
         }
     });
 
-    app.load_home(true);
+    app.load_home();
     ui.run().unwrap();
 }
 
@@ -235,58 +315,121 @@ impl App {
 
     // ---------- Home ----------
 
-    fn load_home(&self, reset: bool) {
-        if reset {
-            self.home_gen.fetch_add(1, Ordering::SeqCst);
-            self.cards.clear();
-            self.items.borrow_mut().clear();
-            self.page.set(0);
-            self.has_more.set(true);
-            self.loading.set(false);
-            if let Some(ui) = self.ui.upgrade() {
-                ui.set_home_status("正在加载…".into());
+    // ---------- Feeds: home, an area, search ----------
+
+    fn load_home(&self) {
+        self.start_feed(HOME, self.site(), Source::Recommend, "正在加载…");
+    }
+
+    fn set_feed_status(&self, k: usize, text: &str) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        match k {
+            HOME => ui.set_home_status(text.into()),
+            AREA => ui.set_area_status(text.into()),
+            _ => ui.set_search_status(text.into()),
+        }
+    }
+
+    /// Starts a feed over: which site, what to list.
+    fn start_feed(&self, k: usize, site: Arc<dyn LiveSite>, source: Source, status: &str) {
+        let f = &self.feeds[k];
+        f.gen.fetch_add(1, Ordering::SeqCst);
+        f.cards.clear();
+        f.rows.clear();
+        f.items.borrow_mut().clear();
+        f.anchors.borrow_mut().clear();
+        f.page.set(0);
+        f.has_more.set(true);
+        f.loading.set(false);
+        *f.site.borrow_mut() = Some(site);
+        *f.source.borrow_mut() = source;
+        if let Some(ui) = self.ui.upgrade() {
+            match k {
+                HOME => ui.set_home_epoch(ui.get_home_epoch() + 1),
+                AREA => ui.set_area_epoch(ui.get_area_epoch() + 1),
+                _ => {
+                    ui.set_search_epoch(ui.get_search_epoch() + 1);
+                    ui.set_search_count("".into());
+                }
             }
         }
-        if self.loading.get() || !self.has_more.get() {
+        self.set_feed_status(k, status);
+        self.load_more(k);
+    }
+
+    /// The same list again, from its first page.
+    fn restart_feed(&self, k: usize) {
+        let f = &self.feeds[k];
+        let Some(site) = f.site.borrow().clone() else { return };
+        let source = f.source.borrow().clone();
+        self.start_feed(k, site, source, "正在加载…");
+    }
+
+    fn load_more(&self, k: usize) {
+        let f = &self.feeds[k];
+        if f.loading.get() || !f.has_more.get() {
             return;
         }
-        self.loading.set(true);
-        let page = self.page.get() + 1;
-        let site = self.site();
-        let gen = self.home_gen.load(Ordering::SeqCst);
+        let Some(site) = f.site.borrow().clone() else { return };
+        f.loading.set(true);
+        let page = f.page.get() + 1;
+        let source = f.source.borrow().clone();
+        let gen = f.gen.load(Ordering::SeqCst);
         rt().spawn(async move {
-            let r = site.recommend_rooms(page).await;
+            let r = match &source {
+                Source::Recommend => site.recommend_rooms(page).await.map(Fetched::Rooms),
+                Source::Area(sub) => site.category_rooms(sub, page).await.map(Fetched::Rooms),
+                Source::Rooms(q) => site.search_rooms(q, page).await.map(Fetched::Rooms),
+                Source::Anchors(q) => site.search_anchors(q, page).await.map(Fetched::Anchors),
+            };
             on_ui(move |app| {
-                if app.home_gen.load(Ordering::SeqCst) != gen {
+                let f = &app.feeds[k];
+                if f.gen.load(Ordering::SeqCst) != gen {
                     return;
                 }
-                app.loading.set(false);
+                f.loading.set(false);
                 match r {
-                    Ok(p) => {
-                        app.page.set(page);
-                        app.has_more.set(p.has_more && !p.items.is_empty());
-                        app.add_cards(p.items, gen);
+                    Ok(Fetched::Rooms(p)) => {
+                        f.page.set(page);
+                        f.has_more.set(p.has_more && !p.items.is_empty());
+                        app.add_cards(k, p.items, gen);
+                    }
+                    Ok(Fetched::Anchors(p)) => {
+                        f.page.set(page);
+                        f.has_more.set(p.has_more && !p.items.is_empty());
+                        app.add_anchors(p.items, gen);
                     }
                     Err(e) => {
-                        log::error!("recommend: {e:#}");
-                        if let Some(ui) = app.ui.upgrade() {
-                            ui.set_home_status("加载失败，点右上角刷新重试".into());
+                        log::error!("feed {k} page {page}: {e:#}");
+                        if page == 1 {
+                            app.set_feed_status(
+                                k,
+                                match k {
+                                    HOME => "加载失败，点右上角刷新重试",
+                                    AREA => "加载失败，点右上角刷新重试",
+                                    _ => "搜索失败，换个关键词或稍后再试",
+                                },
+                            );
                         }
                     }
+                }
+                if k == SEARCH {
+                    app.show_search_count();
                 }
             });
         });
     }
 
-    fn add_cards(&self, items: Vec<LiveRoomItem>, gen: u64) {
-        let mut have = self.items.borrow_mut();
+    fn add_cards(&self, k: usize, items: Vec<LiveRoomItem>, gen: u64) {
+        let f = &self.feeds[k];
+        let mut have = f.items.borrow_mut();
         for it in items {
             // Pages overlap on some sites; skip rooms already shown.
             if have.iter().any(|h| h.room_id == it.room_id) {
                 continue;
             }
             let idx = have.len();
-            self.cards.push(Card {
+            f.cards.push(Card {
                 title: it.title.clone().into(),
                 user_name: it.user_name.clone().into(),
                 area: it.area.clone().into(),
@@ -299,14 +442,14 @@ impl App {
                 if url.is_empty() {
                     continue;
                 }
-                let home_gen = self.home_gen.clone();
                 rt().spawn(async move {
                     let Some(px) = images::load(&url, if avatar { 96 } else { 480 }).await else { return };
                     on_ui(move |app| {
-                        if home_gen.load(Ordering::SeqCst) != gen || idx >= app.cards.row_count() {
+                        let f = &app.feeds[k];
+                        if f.gen.load(Ordering::SeqCst) != gen || idx >= f.cards.row_count() {
                             return;
                         }
-                        let mut c = app.cards.row_data(idx).unwrap();
+                        let mut c = f.cards.row_data(idx).unwrap();
                         let img = Image::from_rgba8(px);
                         if avatar {
                             c.avatar = img;
@@ -315,25 +458,211 @@ impl App {
                             c.cover = img;
                             c.has_cover = true;
                         }
-                        app.cards.set_row_data(idx, c);
+                        f.cards.set_row_data(idx, c);
                     });
                 });
             }
             have.push(it);
         }
         if have.is_empty() {
-            if let Some(ui) = self.ui.upgrade() {
-                ui.set_home_status("这里暂时没有直播".into());
-            }
+            self.set_feed_status(
+                k,
+                match k {
+                    HOME => "这里暂时没有直播",
+                    AREA => "这个分区现在没有人在播",
+                    _ => "没有找到相关的直播间",
+                },
+            );
         }
     }
 
-    // ---------- Room ----------
-
-    fn open_room(&self, i: usize) {
-        let Some(item) = self.items.borrow().get(i).cloned() else { return };
-        self.open(self.site(), item);
+    fn add_anchors(&self, list: Vec<LiveAnchorItem>, gen: u64) {
+        let f = &self.feeds[SEARCH];
+        let site = f.site.borrow().as_ref().map(|s| short_name(s.id())).unwrap_or_default();
+        let mut have = f.anchors.borrow_mut();
+        for a in list {
+            if have.iter().any(|h| h.room_id == a.room_id) {
+                continue;
+            }
+            let idx = have.len();
+            f.rows.push(Entry {
+                title: a.user_name.clone().into(),
+                sub: format!("{site} · 房间号 {}", a.room_id).into(),
+                initial: initial(&a.user_name).into(),
+                tint: tint_for(&a.user_name),
+                live: if a.live_status { 1 } else { 2 },
+                ..Default::default()
+            });
+            if !a.avatar.is_empty() {
+                let url = a.avatar.clone();
+                rt().spawn(async move {
+                    let Some(px) = images::load(&url, 132).await else { return };
+                    on_ui(move |app| {
+                        let f = &app.feeds[SEARCH];
+                        if f.gen.load(Ordering::SeqCst) != gen || idx >= f.rows.row_count() {
+                            return;
+                        }
+                        let mut e = f.rows.row_data(idx).unwrap();
+                        e.avatar = Image::from_rgba8(px);
+                        e.has_avatar = true;
+                        f.rows.set_row_data(idx, e);
+                    });
+                });
+            }
+            have.push(a);
+        }
+        if have.is_empty() {
+            self.set_feed_status(SEARCH, "没有找到相关的主播");
+        }
     }
+
+    fn open_card(&self, k: usize, i: usize) {
+        let f = &self.feeds[k];
+        let Some(item) = f.items.borrow().get(i).cloned() else { return };
+        let Some(site) = f.site.borrow().clone() else { return };
+        self.open(site, item);
+    }
+
+    // ---------- Search ----------
+
+    fn search(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let q = ui.get_search_text().trim().to_string();
+        if q.is_empty() {
+            return;
+        }
+        let i = (ui.get_search_site() as usize).min(self.sites.len() - 1);
+        let source = if ui.get_search_anchors() { Source::Anchors(q) } else { Source::Rooms(q) };
+        self.start_feed(SEARCH, self.sites[i].clone(), source, "正在搜索…");
+    }
+
+    fn show_search_count(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let f = &self.feeds[SEARCH];
+        let n = f.items.borrow().len() + f.anchors.borrow().len();
+        let site = f.site.borrow().as_ref().map(|s| short_name(s.id())).unwrap_or_default();
+        let text = if n == 0 { String::new() } else { format!("{site} · {n}{} 个结果", if f.has_more.get() { "+" } else { "" }) };
+        ui.set_search_count(text.into());
+    }
+
+    fn open_search_anchor(&self, i: usize) {
+        let f = &self.feeds[SEARCH];
+        let Some(a) = f.anchors.borrow().get(i).cloned() else { return };
+        let Some(site) = f.site.borrow().as_ref().map(|s| s.id().to_string()) else { return };
+        self.open_saved(&site, &a.room_id, &a.user_name, "", &a.avatar, "");
+    }
+
+    // ---------- 分类 ----------
+
+    fn cat_site(&self) -> Arc<dyn LiveSite> {
+        let i = self.ui.upgrade().map_or(0, |u| u.get_cat_site()) as usize;
+        self.sites[i.min(self.sites.len() - 1)].clone()
+    }
+
+    /// Shows the chosen platform's groups and areas, asking the site once.
+    fn show_categories(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let site = self.cat_site();
+        let gen = self.cat_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        if self.cats.borrow().contains_key(site.id()) {
+            self.show_groups();
+            return;
+        }
+        ui.set_groups(ModelRc::default());
+        self.subs.clear();
+        ui.set_cat_status("正在加载分区…".into());
+        rt().spawn(async move {
+            let r = site.categories().await;
+            on_ui(move |app| {
+                if app.cat_gen.load(Ordering::SeqCst) != gen {
+                    return;
+                }
+                match r {
+                    Ok(c) => {
+                        app.cats.borrow_mut().insert(site.id().to_string(), c);
+                        app.show_groups();
+                    }
+                    Err(e) => {
+                        log::error!("categories: {e:#}");
+                        if let Some(ui) = app.ui.upgrade() {
+                            ui.set_cat_status("分区加载失败，切换一下平台重试".into());
+                        }
+                    }
+                }
+            });
+        });
+    }
+
+    fn show_groups(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let site = self.cat_site();
+        let names: Vec<SharedString> =
+            self.cats.borrow().get(site.id()).map(|c| c.iter().map(|g| g.name.clone().into()).collect()).unwrap_or_default();
+        if ui.get_group() as usize >= names.len() {
+            ui.set_group(0);
+        }
+        ui.set_groups(ModelRc::new(VecModel::from(names)));
+        self.show_subs();
+    }
+
+    fn show_subs(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let site = self.cat_site();
+        let subs: Vec<LiveSubCategory> = self
+            .cats
+            .borrow()
+            .get(site.id())
+            .and_then(|c| c.get(ui.get_group() as usize).map(|g| g.children.clone()))
+            .unwrap_or_default();
+        let gen = self.pics_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        self.subs.set_vec(
+            subs.iter()
+                .map(|s| AreaTile {
+                    name: s.name.clone().into(),
+                    initial: initial(&s.name).into(),
+                    tint: tint_for(&s.name),
+                    ..Default::default()
+                })
+                .collect::<Vec<_>>(),
+        );
+        ui.set_cat_status(if subs.is_empty() { "这一类下没有分区" } else { "" }.into());
+        for (i, s) in subs.into_iter().enumerate() {
+            let Some(url) = s.pic.filter(|p| !p.is_empty()) else { continue };
+            let url = if url.starts_with("//") { format!("https:{url}") } else { url };
+            rt().spawn(async move {
+                let Some(px) = images::load(&url, 156).await else { return };
+                on_ui(move |app| {
+                    if app.pics_gen.load(Ordering::SeqCst) != gen || i >= app.subs.row_count() {
+                        return;
+                    }
+                    let mut t = app.subs.row_data(i).unwrap();
+                    t.pic = Image::from_rgba8(px);
+                    t.has_pic = true;
+                    app.subs.set_row_data(i, t);
+                });
+            });
+        }
+    }
+
+    fn open_area(&self, i: usize) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let site = self.cat_site();
+        let g = ui.get_group() as usize;
+        let Some((group, sub)) = self
+            .cats
+            .borrow()
+            .get(site.id())
+            .and_then(|c| c.get(g))
+            .and_then(|g| g.children.get(i).map(|s| (g.name.clone(), s.clone())))
+        else {
+            return;
+        };
+        ui.set_area_sub(format!("{} · {group}", short_name(site.id())).into());
+        ui.set_area(sub.name.clone().into());
+        self.start_feed(AREA, site, Source::Area(sub), "正在加载…");
+    }
+
+    // ---------- Room ----------
 
     fn open_follow(&self, i: usize) {
         let Some(f) = self.follow_order.borrow().get(i).cloned() else { return };
@@ -368,6 +697,9 @@ impl App {
     fn open(&self, site: Arc<dyn LiveSite>, item: LiveRoomItem) {
         let Some(ui) = self.ui.upgrade() else { return };
         *self.current.borrow_mut() = Some((site.id().to_string(), item.clone()));
+        if ui.get_page() != 1 {
+            ui.set_back_page(ui.get_page());
+        }
         ui.set_followed(self.store.borrow().is_following(site.id(), &item.room_id));
         let gen = self.room_gen.fetch_add(1, Ordering::SeqCst) + 1;
         self.dm.clear();
@@ -759,7 +1091,7 @@ impl App {
         self.chat.clear();
         if let Some(ui) = self.ui.upgrade() {
             ui.set_playing(false);
-            ui.set_page(0);
+            ui.set_page(ui.get_back_page());
         }
         self.set_fullscreen(false);
         window_flags(&self.android, WindowManagerFlags::empty(), WindowManagerFlags::KEEP_SCREEN_ON);
