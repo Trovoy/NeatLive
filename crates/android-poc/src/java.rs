@@ -1,0 +1,159 @@
+//! Calls into MainActivity (android/java): what only Java can do. Every
+//! call attaches the current thread to the VM; a Java exception is logged
+//! and cleared, and the call returns its "nothing" value.
+
+use std::sync::OnceLock;
+
+use jni::objects::{GlobalRef, JObject, JValue};
+use jni::{JNIEnv, JavaVM};
+
+static ACTIVITY: OnceLock<(JavaVM, GlobalRef)> = OnceLock::new();
+
+pub fn init(app: &slint::android::AndroidApp) {
+    let r: jni::errors::Result<()> = (|| {
+        let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr() as *mut jni::sys::JavaVM)? };
+        let activity = {
+            let env = vm.attach_current_thread_permanently()?;
+            let local = unsafe { JObject::from_raw(app.activity_as_ptr() as jni::sys::jobject) };
+            env.new_global_ref(local)?
+        };
+        let _ = ACTIVITY.set((vm, activity));
+        Ok(())
+    })();
+    if let Err(e) = r {
+        log::error!("java init: {e}");
+    }
+    neat_shared::secret::set_backend(|bytes, protect| {
+        let text = std::str::from_utf8(bytes).ok()?;
+        let out = if protect { string_call("seal", text) } else { string_call("unseal", text) };
+        out.map(String::into_bytes)
+    });
+    // One round trip, so a phone whose keystore misbehaves shows up in the log
+    // (logins then can't be saved there).
+    std::thread::spawn(|| {
+        let ok = neat_shared::secret::protect("check").is_some_and(|p| neat_shared::secret::unprotect(&p) == "check");
+        if ok {
+            log::info!("keystore ok");
+        } else {
+            log::error!("keystore round trip failed; logins will not be saved");
+        }
+    });
+}
+
+fn call<R>(what: &str, f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<R>) -> Option<R> {
+    let (vm, activity) = ACTIVITY.get()?;
+    let mut env = vm.attach_current_thread_permanently().ok()?;
+    match f(&mut env, activity.as_obj()) {
+        Ok(v) => Some(v),
+        Err(e) => {
+            if env.exception_check().unwrap_or(false) {
+                let _ = env.exception_describe();
+                let _ = env.exception_clear();
+            }
+            log::error!("java {what}: {e}");
+            None
+        }
+    }
+}
+
+fn get_string(env: &mut JNIEnv, v: JObject) -> jni::errors::Result<Option<String>> {
+    if v.is_null() {
+        return Ok(None);
+    }
+    let s = jni::objects::JString::from(v);
+    let out: String = env.get_string(&s)?.into();
+    Ok(Some(out))
+}
+
+fn string_call(method: &str, arg: &str) -> Option<String> {
+    call(method, |env, a| {
+        let arg = env.new_string(arg)?;
+        let v = env.call_method(a, method, "(Ljava/lang/String;)Ljava/lang/String;", &[JValue::Object(&arg)])?.l()?;
+        get_string(env, v)
+    })
+    .flatten()
+}
+
+fn void_call(method: &str, sig: &str, args: &[JValue]) {
+    call(method, |env, a| env.call_method(a, method, sig, args).map(|_| ()));
+}
+
+/// The next thing that happened on the Java side, split at tabs.
+pub fn take_event() -> Option<Vec<String>> {
+    call("takeEvent", |env, a| {
+        let v = env.call_method(a, "takeEvent", "()Ljava/lang/String;", &[])?.l()?;
+        get_string(env, v)
+    })
+    .flatten()
+    .map(|s| s.split('\t').map(str::to_string).collect())
+}
+
+pub fn set_pip_wanted(on: bool) {
+    void_call("setPipWanted", "(Z)V", &[JValue::Bool(on.into())]);
+}
+
+fn get_float(method: &str) -> Option<f32> {
+    call(method, |env, a| env.call_method(a, method, "()F", &[])?.f())
+}
+
+pub fn brightness() -> f32 {
+    get_float("getBrightness").unwrap_or(0.5)
+}
+
+/// 0..1 for this window only; below 0 follows the system again.
+pub fn set_brightness(v: f32) {
+    void_call("setBrightness", "(F)V", &[JValue::Float(v)]);
+}
+
+pub fn volume() -> f32 {
+    get_float("getVolume").unwrap_or(0.5)
+}
+
+pub fn set_volume(v: f32) {
+    void_call("setVolume", "(F)V", &[JValue::Float(v)]);
+}
+
+pub struct Login {
+    pub title: &'static str,
+    pub url: &'static str,
+    /// Cookies sent to these (space separated) make up the account cookie.
+    pub cookie_urls: &'static str,
+    /// Present once logged in.
+    pub done_key: &'static str,
+    pub user_agent: &'static str,
+    /// Run after each page loads.
+    pub script: &'static str,
+}
+
+pub fn open_login(site: &str, l: &Login) {
+    call("openLogin", |env, a| {
+        let strs = [site, l.title, l.url, l.cookie_urls, l.done_key, l.user_agent, l.script]
+            .into_iter()
+            .map(|s| env.new_string(s))
+            .collect::<jni::errors::Result<Vec<_>>>()?;
+        let args: Vec<JValue> = strs.iter().map(|s| JValue::Object(s)).collect();
+        env.call_method(
+            a,
+            "openLogin",
+            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+            &args,
+        )
+        .map(|_| ())
+    });
+}
+
+pub fn clear_web_cookies() {
+    void_call("clearWebCookies", "()V", &[]);
+}
+
+pub fn device_name() -> Option<String> {
+    call("deviceName", |env, a| {
+        let v = env.call_method(a, "deviceName", "()Ljava/lang/String;", &[])?.l()?;
+        get_string(env, v)
+    })
+    .flatten()
+}
+
+pub fn set_multicast(on: bool) {
+    void_call("setMulticast", "(Z)V", &[JValue::Bool(on.into())]);
+}

@@ -3452,6 +3452,7 @@ dependencies = [
  "log",
  "mpv-player",
  "neat-shared",
+ "serde_json",
  "slint",
  "slint-build",
  "tokio",

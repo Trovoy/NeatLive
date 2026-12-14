@@ -43,7 +43,9 @@ export struct AreaTile {
 export struct ShieldItem { text: string, x: length, y: length }
 
 export struct Dm { text: string, color: color, lane: int, start: int }
-export struct Line { user: string, text: string, hue: int, system: bool }
+export struct Line { user: string, text: string, hue: int, system: bool, count: int }
+export struct Sc { user: string, text: string, price: string, initial: string, tint: color, left: float }
+export struct SyncDevice { name: string, detail: string, address: string }
 
 // Chat name colours, as on the desktop.
 global Hues {
@@ -387,6 +389,11 @@ global MeIcons {
     out property <string> chip: "M7 7h10v10H7z M10 3v4 M14 3v4 M10 17v4 M14 17v4 M3 10h4 M3 14h4 M17 10h4 M17 14h4";
     out property <string> background: "M3 5h18v12H3z M8 21h8 M12 17v4";
     out property <string> sync: "M4 12a8 8 0 0 1 14-5l2 2 M20 4v5h-5 M20 12a8 8 0 0 1-14 5l-2-2 M4 20v-5h5";
+    out property <string> pip: "M3 5h18v14H3z M12 12h7v5h-7z";
+    out property <string> sun: "M12 8a4 4 0 1 1-.01 0z M12 2v2 M12 20v2 M4.9 4.9l1.4 1.4 M17.7 17.7l1.4 1.4 M2 12h2 M20 12h2 M4.9 19.1l1.4-1.4 M17.7 6.3l1.4-1.4";
+    out property <string> volume: "M4 9h4l5-4v14l-5-4H4z M16.5 9a4 4 0 0 1 0 6 M19 6.5a7.5 7.5 0 0 1 0 11";
+    out property <string> device: "M3 5h18v11H3z M8 20h8 M12 16v4";
+    out property <string> plus: "M5 12h14M12 5v14";
 }
 
 // On/off, 40 × 22 with a 16 knob and 3 inside, as approved.
@@ -498,8 +505,22 @@ component EntryRow inherits Rectangle {
     in property <Entry> entry;
     in property <bool> show-live;
     callback clicked;
+    callback held;
     height: 68px;
-    ta := TouchArea { clicked => { root.clicked(); } }
+    property <bool> long;
+    ta := TouchArea {
+        clicked => { if !root.long { root.clicked(); } }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down { root.long = false; press.running = true; }
+            else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel { press.running = false; }
+        }
+        moved => { if abs(self.mouse-y - self.pressed-y) > 8px { press.running = false; } }
+    }
+    press := Timer {
+        interval: 550ms;
+        running: false;
+        triggered => { self.running = false; root.long = true; root.held(); }
+    }
     Rectangle { background: ta.pressed ? Theme.hover : transparent; }
     HorizontalLayout {
         padding-left: 16px;
@@ -542,10 +563,28 @@ component ListPage inherits Rectangle {
     in property <bool> busy;
     in property <string> empty;
     in property <length> bottom-space;
+    // Group chips above the list (follows); none for history.
+    in property <[string]> chips;
+    in property <int> chip;
+    callback chip-picked(int);
     callback open(int);
     callback act();
+    callback held(int);
+    property <length> top: root.chips.length > 0 ? 48px : 0px;
+    if root.chips.length > 0: Flickable {
+        y: 4px;
+        height: 40px;
+        content-width: chips-row.preferred-width;
+        chips-row := HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 8px;
+            alignment: start;
+            for c[i] in root.chips: Chip { label: c; selected: i == root.chip; clicked => { root.chip-picked(i); } }
+        }
+    }
     Rectangle {
-        y: 0;
+        y: root.top;
         height: 44px;
         Text { x: 16px; text: root.summary; font-size: 13px; color: Theme.muted; vertical-alignment: center; }
         if root.action-icon != "": IconTap {
@@ -564,7 +603,7 @@ component ListPage inherits Rectangle {
         }
     }
     Flickable {
-        y: 44px;
+        y: root.top + 44px;
         height: parent.height - self.y;
         content-height: root.rows.length * 68px + root.bottom-space;
         VerticalLayout {
@@ -573,6 +612,7 @@ component ListPage inherits Rectangle {
                 entry: e;
                 show-live: root.show-live;
                 clicked => { root.open(i); }
+                held => { root.held(i); }
             }
         }
     }
@@ -586,6 +626,156 @@ component ListPage inherits Rectangle {
         font-size: 14px;
         horizontal-alignment: center;
         wrap: word-wrap;
+    }
+}
+
+// A slider row for 弹幕设置: drag or tap anywhere on the track.
+component PhoneSlider inherits Rectangle {
+    in property <string> label;
+    in property <string> value-text;
+    in property <float> minimum: 0;
+    in property <float> maximum: 100;
+    in property <float> step: 1;
+    in-out property <float> value;
+    callback changed(float);
+    height: 62px;
+    function set-at(x: length, w: length) {
+        if w <= 0px { return; }
+        let v = round((root.minimum + max(0, min(1, x / w)) * (root.maximum - root.minimum)) / root.step) * root.step;
+        if v != root.value {
+            root.value = v;
+            root.changed(v);
+        }
+    }
+    VerticalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 6px;
+        padding-bottom: 8px;
+        spacing: 8px;
+        HorizontalLayout {
+            height: 20px;
+            Label { text: root.label; font-size: 14px; }
+            Rectangle { horizontal-stretch: 1; }
+            Label { text: root.value-text; font-size: 13px; ink: Theme.muted; }
+        }
+        track := Rectangle {
+            height: 20px;
+            property <float> f: (root.value - root.minimum) / (root.maximum - root.minimum);
+            Rectangle { y: 8px; height: 4px; border-radius: 2px; background: #3A3B42; }
+            Rectangle { x: 0; y: 8px; width: parent.width * parent.f; height: 4px; border-radius: 2px; background: Theme.accent; }
+            Rectangle {
+                x: parent.width * parent.f - 10px;
+                width: 20px;
+                height: 20px;
+                border-radius: 10px;
+                background: #F6F6F7;
+                drop-shadow-blur: 4px;
+                drop-shadow-offset-y: 1px;
+                drop-shadow-color: #00000066;
+            }
+            TouchArea {
+                pointer-event(e) => { if e.kind == PointerEventKind.down { root.set-at(self.mouse-x, self.width); } }
+                moved => { if self.pressed { root.set-at(self.mouse-x, self.width); } }
+            }
+        }
+    }
+}
+
+// A few choices side by side, one selected.
+component Segmented inherits Rectangle {
+    in property <[string]> options;
+    in-out property <int> index;
+    callback picked(int);
+    height: 36px;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: #FFFFFF14;
+    background: Theme.bg;
+    HorizontalLayout {
+        padding: 3px;
+        spacing: 2px;
+        for o[i] in root.options: Rectangle {
+            border-radius: 7px;
+            background: i == root.index ? Theme.raised : transparent;
+            Label {
+                text: o;
+                font-size: 13px;
+                font-weight: i == root.index ? Theme.w-strong : Theme.w-normal;
+                ink: i == root.index ? Theme.text : Theme.muted;
+            }
+            TouchArea { clicked => { root.index = i; root.picked(i); } }
+        }
+    }
+}
+
+// A switch line in a sheet: name, optional hint, switch.
+component SheetSwitch inherits Rectangle {
+    in property <string> label;
+    in property <string> hint;
+    in-out property <bool> checked;
+    callback toggled(bool);
+    height: 48px;
+    TouchArea { clicked => { root.checked = !root.checked; root.toggled(root.checked); } }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 8px;
+        Label { text: root.label; font-size: 14px; }
+        if root.hint != "": Label { text: root.hint; font-size: 12px; ink: Theme.dim; }
+        Rectangle { horizontal-stretch: 1; }
+        VerticalLayout { alignment: center; PhoneSwitch { checked <=> root.checked; toggled(on) => { root.toggled(on); } } }
+    }
+}
+
+// A full-width choice in a sheet.
+component SheetItem inherits Rectangle {
+    in property <string> text;
+    in property <string> d;
+    in property <bool> selected;
+    in property <color> ink: Theme.text;
+    callback clicked;
+    height: 46px;
+    border-radius: 8px;
+    background: root.selected ? Theme.accent-soft : ta.pressed ? Theme.hover : transparent;
+    ta := TouchArea { clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 10px;
+        if root.d != "": VerticalLayout { alignment: center; Icon { d: root.d; size: 18px; weight: 2px; color: root.ink; } }
+        Label {
+            text: root.text;
+            font-size: 15px;
+            font-weight: root.selected ? Theme.w-strong : Theme.w-normal;
+            ink: root.selected ? Theme.accent : root.ink;
+        }
+        Rectangle { horizontal-stretch: 1; }
+        if root.selected: VerticalLayout { alignment: center; Icon { d: Icons.check; size: 18px; weight: 2.2px; color: Theme.accent; } }
+    }
+}
+
+// Two buttons at the bottom of a sheet.
+component SheetButtons inherits HorizontalLayout {
+    in property <string> no: "取消";
+    in property <string> yes;
+    in property <bool> danger;
+    callback answered(bool);
+    padding: 4px;
+    spacing: 10px;
+    Rectangle {
+        height: 44px;
+        border-radius: 8px;
+        background: Theme.raised;
+        Label { text: root.no; font-size: 15px; }
+        TouchArea { clicked => { root.answered(false); } }
+    }
+    Rectangle {
+        height: 44px;
+        border-radius: 8px;
+        background: root.danger ? #FF575C : Theme.accent;
+        Label { text: root.yes; font-size: 15px; font-weight: Theme.w-strong; ink: root.danger ? #FFFFFF : Theme.on-accent; }
+        TouchArea { clicked => { root.answered(true); } }
     }
 }
 
@@ -609,8 +799,58 @@ export component PhoneApp inherits Window {
     in-out property <int> quality-pref;
     in-out property <bool> hwdec: true;
     // Bottom sheet: 0 none, 1 default quality, 2 block a user, 3 about.
+    // 1 quality, 2 block a user, 3 about, 4 log out, 5 弹幕设置,
+    // 6 move a follow, 7 new group, 8 incoming sync.
     in-out property <int> sheet;
     in-out property <string> block-name;
+    // Accounts.
+    in property <[string]> accounts: ["未登录", "未登录", "未登录", "未登录"];
+    in-out property <int> logout-site;
+    // 弹幕设置.
+    in-out property <float> dm-font: 18;
+    in-out property <float> dm-opacity: 80;
+    in-out property <float> dm-speed: 100;
+    in-out property <int> dm-area: 1;
+    in-out property <bool> dm-stroke: true;
+    in-out property <bool> dm-auto: true;
+    callback dm-changed();
+    out property <int> dm-duration: 8000 * 100 / root.dm-speed;
+    // 醒目留言.
+    in property <[Sc]> super-chats;
+    // Brightness / volume while dragging on the video: 0 none, 1, 2.
+    in-out property <int> gesture-kind;
+    in-out property <float> gesture-value;
+    callback gesture-begin(bool) -> float;
+    callback gesture-set(bool, float);
+    // Picture in picture.
+    in property <bool> pip;
+    in-out property <bool> pip-on: true;
+    callback set-pip(bool);
+    // Follow groups.
+    in property <[string]> follow-chips;
+    in-out property <int> follow-chip;
+    in property <[string]> tags;
+    in-out property <string> move-name;
+    in-out property <int> move-tag;
+    in-out property <string> group-draft;
+    callback pick-follow-group(int);
+    callback follow-menu(int);
+    callback move-follow(int);
+    callback add-group(string);
+    callback unfollow-held();
+    // 局域网同步.
+    in-out property <bool> lan-on;
+    in property <string> lan-self;
+    in property <[SyncDevice]> lan-devices;
+    in property <string> lan-status;
+    in-out property <bool> sync-overwrite;
+    in property <string> offer-title;
+    in property <string> offer-body;
+    callback set-lan(bool);
+    callback lan-rescan();
+    callback lan-send(string);
+    callback set-sync-overwrite(bool);
+    callback answer-offer(bool);
     // The page leaving the room returns to.
     in-out property <int> back-page;
     in-out property <int> nav;
@@ -681,8 +921,8 @@ export component PhoneApp inherits Window {
     out property <length> video-y: root.page != 1 || root.wide ? 0px : root.top-inset;
     out property <length> video-w: root.page == 1 ? root.width : 0px;
     out property <length> video-h: root.page != 1 ? 0px : root.wide ? root.height : root.width * 9 / 16;
-    out property <length> dm-size: root.wide ? 20px : 15px;
-    out property <int> lanes: max(1, floor((root.video-h * (root.wide ? 0.5 : 0.7) - 8px) / (root.dm-size * 1.45)));
+    out property <length> dm-size: root.dm-font * (root.wide ? 1.1px : 0.85px);
+    out property <int> lanes: max(1, floor((root.video-h * [0.25, 0.5, 0.75, 1.0][root.dm-area] - 8px) / (root.dm-size * 1.45)));
     property <length> top-inset: root.safe-area-insets.top;
     property <length> bottom-inset: root.safe-area-insets.bottom;
 
@@ -713,6 +953,8 @@ export component PhoneApp inherits Window {
     callback remove-shield(bool, int);
     callback set-quality-pref(int);
     callback set-hwdec(bool);
+    callback account(int);
+    callback logout(int);
     public function open-shield(from: int) {
         root.shield-return = from;
         root.page = 3;
@@ -740,6 +982,7 @@ export component PhoneApp inherits Window {
         if root.page == 1 { root.leave-room(); return true; }
         if root.page == 2 { root.page = 0; return true; }
         if root.page == 3 { root.page = root.shield-return; return true; }
+        if root.page == 4 { root.page = 0; return true; }
         if root.nav == 2 && root.area != "" { root.area = ""; return true; }
         if root.nav != 0 { root.nav = 0; return true; }
         return false;
@@ -850,9 +1093,13 @@ export component PhoneApp inherits Window {
                 summary: root.follows-refreshing ? "正在查看谁在直播…" : root.follow-summary;
                 action-icon: root.follows.length > 0 ? Icons.refresh : "";
                 busy: root.follows-refreshing;
-                empty: "还没有关注的主播\n在直播间点「关注」，就会出现在这里";
+                empty: root.follow-chip > 0 ? "这个分组里还没有主播\n长按关注的主播可以移到这里" : "还没有关注的主播\n在直播间点「关注」，就会出现在这里";
                 bottom-space: 100px + root.bottom-inset;
+                chips: root.follow-chips;
+                chip: root.follow-chip;
+                chip-picked(i) => { root.follow-chip = i; root.pick-follow-group(i); }
                 open(i) => { root.open-follow(i); }
+                held(i) => { root.follow-menu(i); }
                 act => { root.refresh-follows(); }
             }
             if root.nav == 3: ListPage {
@@ -957,13 +1204,13 @@ export component PhoneApp inherits Window {
                             first: i == 0;
                             d: Icons.user;
                             label: name;
-                            value: "未登录";
-                            clicked => { root.soon("登录"); }
+                            value: root.accounts.length > i ? root.accounts[i] : "";
+                            clicked => { root.account(i); }
                         }
                     }
                     SettingGroup {
                         title: "弹幕与聊天";
-                        SettingRow { first: true; d: Icons.dm-settings; label: "弹幕设置"; clicked => { root.soon("弹幕设置"); } }
+                        SettingRow { first: true; d: Icons.dm-settings; label: "弹幕设置"; clicked => { root.sheet = 5; } }
                         SettingRow {
                             d: Icons.shield;
                             label: "屏蔽词";
@@ -989,11 +1236,17 @@ export component PhoneApp inherits Window {
                             checked <=> root.hwdec;
                             toggled(on) => { root.set-hwdec(on); }
                         }
-                        SettingRow { d: MeIcons.background; label: "切到后台继续播放"; clicked => { root.soon("后台播放"); } }
+                        SettingRow {
+                            d: MeIcons.pip;
+                            label: "离开应用时小窗播放";
+                            has-switch: true;
+                            checked <=> root.pip-on;
+                            toggled(on) => { root.set-pip(on); }
+                        }
                     }
                     SettingGroup {
                         title: "数据与关于";
-                        SettingRow { first: true; d: MeIcons.sync; label: "局域网同步"; clicked => { root.soon("局域网同步"); } }
+                        SettingRow { first: true; d: MeIcons.sync; label: "局域网同步"; value: root.lan-on ? "已开启" : ""; clicked => { root.page = 4; } }
                         SettingRow { d: Icons.info; label: "关于 NeatLive"; value: root.version; clicked => { root.sheet = 3; } }
                     }
                 }
@@ -1339,6 +1592,138 @@ export component PhoneApp inherits Window {
         }
 
         // ---------------- Room ----------------
+        // ---------------- 局域网同步 ----------------
+        if root.page == 4: Rectangle {
+            background: Theme.bg;
+            Rectangle {
+                y: root.top-inset;
+                height: 48px;
+                IconTap { x: 4px; d: Icons.back; size: 22px; weight: 2px; ink: Theme.text; clicked => { root.back(); } }
+                Text { x: 50px; text: "局域网同步"; font-size: 20px; font-weight: Theme.w-strong; color: Theme.text; vertical-alignment: center; }
+            }
+            Flickable {
+                y: root.top-inset + 48px;
+                height: parent.height - self.y;
+                content-height: lan-col.preferred-height + 40px + root.bottom-inset;
+                lan-col := VerticalLayout {
+                    alignment: start;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-top: 12px;
+                    Rectangle {
+                        border-radius: 12px;
+                        background: Theme.panel;
+                        border-width: 1px;
+                        border-color: #FFFFFF0F;
+                        TouchArea { clicked => { root.lan-on = !root.lan-on; root.set-lan(root.lan-on); } }
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 12px;
+                            padding-top: 12px;
+                            padding-bottom: 12px;
+                            spacing: 12px;
+                            VerticalLayout {
+                                spacing: 3px;
+                                horizontal-stretch: 1;
+                                Text { text: "开启局域网同步"; font-size: 15px; color: Theme.text; }
+                                Text {
+                                    text: (root.lan-self == "" ? "" : root.lan-self + "\n") + "和同一个 Wi-Fi 里的电脑、手机互传关注、分组、历史和屏蔽词，不传登录信息";
+                                    font-size: 12px;
+                                    color: Theme.muted;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            VerticalLayout { alignment: center; PhoneSwitch { checked <=> root.lan-on; toggled(on) => { root.set-lan(on); } } }
+                        }
+                    }
+                    HorizontalLayout {
+                        padding-left: 4px;
+                        padding-top: 18px;
+                        padding-bottom: 7px;
+                        Text { text: "附近的设备"; font-size: 12px; color: Theme.dim; vertical-alignment: center; }
+                        Rectangle { horizontal-stretch: 1; }
+                        if root.lan-on: Rectangle {
+                            width: rs.width + 8px;
+                            rs := Label { text: "重新搜索"; font-size: 12px; ink: Theme.muted; }
+                            TouchArea { clicked => { root.lan-rescan(); } }
+                        }
+                    }
+                    Rectangle {
+                        border-radius: 12px;
+                        background: Theme.panel;
+                        border-width: 1px;
+                        border-color: #FFFFFF0F;
+                        clip: true;
+                        VerticalLayout {
+                            if root.lan-devices.length == 0: Text {
+                                height: 60px;
+                                text: root.lan-on ? "正在找同一个网络里开着同步的设备…" : "开启后，这里会列出同一个网络里的设备";
+                                font-size: 13px;
+                                color: Theme.muted;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            for d[i] in root.lan-devices: Rectangle {
+                                height: 60px;
+                                if i > 0: Rectangle { y: 0; height: 1px; background: #FFFFFF0D; }
+                                HorizontalLayout {
+                                    padding-left: 14px;
+                                    padding-right: 12px;
+                                    spacing: 12px;
+                                    VerticalLayout { alignment: center; Icon { d: MeIcons.device; size: 20px; color: Theme.lite; } }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        horizontal-stretch: 1;
+                                        spacing: 2px;
+                                        Text { text: d.name; font-size: 15px; color: Theme.text; overflow: elide; }
+                                        Text { text: d.detail; font-size: 12px; color: Theme.muted; overflow: elide; }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            width: sl.width + 32px;
+                                            height: 34px;
+                                            border-radius: 17px;
+                                            background: Theme.raised;
+                                            sl := Label { text: "发送"; font-size: 14px; font-weight: Theme.w-strong; }
+                                            TouchArea { clicked => { root.lan-send(d.address); } }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Rectangle { height: 14px; }
+                    Rectangle {
+                        border-radius: 12px;
+                        background: Theme.panel;
+                        border-width: 1px;
+                        border-color: #FFFFFF0F;
+                        TouchArea { clicked => { root.sync-overwrite = !root.sync-overwrite; root.set-sync-overwrite(root.sync-overwrite); } }
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 12px;
+                            padding-top: 12px;
+                            padding-bottom: 12px;
+                            spacing: 12px;
+                            VerticalLayout {
+                                spacing: 3px;
+                                horizontal-stretch: 1;
+                                Text { text: "发送时覆盖对方的数据"; font-size: 15px; color: Theme.text; }
+                                Text { text: "关着时合并到对方已有的数据里"; font-size: 12px; color: Theme.muted; wrap: word-wrap; }
+                            }
+                            VerticalLayout { alignment: center; PhoneSwitch { checked <=> root.sync-overwrite; toggled(on) => { root.set-sync-overwrite(on); } } }
+                        }
+                    }
+                    if root.lan-status != "": HorizontalLayout {
+                        padding-left: 4px;
+                        padding-top: 14px;
+                        Text { text: root.lan-status; font-size: 13px; color: Theme.lite; wrap: word-wrap; }
+                    }
+                }
+            }
+        }
+
         if root.page == 1: Rectangle {
             // Black behind the status bar and the video in portrait.
             Rectangle {
@@ -1357,10 +1742,46 @@ export component PhoneApp inherits Window {
                 width: parent.width;
                 height: root.wide ? parent.height : parent.width * 9 / 16;
                 clip: true;
+                // Tap: show or hide the controls. Drag up or down: brightness
+                // on the left half, volume on the right.
                 TouchArea {
-                    clicked => {
-                        if root.menu != 0 { root.menu = 0; } else { root.chrome-shown = !root.chrome-shown; }
+                    property <int> mode; // 0 a tap so far, 1 brightness, 2 volume, 3 sideways
+                    property <float> start-value;
+                    enabled: !root.pip;
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.down {
+                            self.mode = 0;
+                        } else if e.kind == PointerEventKind.up {
+                            if self.mode == 0 {
+                                if root.menu != 0 { root.menu = 0; } else { root.chrome-shown = !root.chrome-shown; }
+                            } else if self.mode < 3 {
+                                gesture-hide.running = true;
+                            }
+                        } else if e.kind == PointerEventKind.cancel && self.mode > 0 && self.mode < 3 {
+                            gesture-hide.running = true;
+                        }
                     }
+                    moved => {
+                        if self.mode == 0 {
+                            if abs(self.mouse-y - self.pressed-y) > 14px && abs(self.mouse-y - self.pressed-y) > abs(self.mouse-x - self.pressed-x) {
+                                self.mode = self.pressed-x < self.width / 2 ? 1 : 2;
+                                self.start-value = root.gesture-begin(self.mode == 1);
+                                gesture-hide.running = false;
+                                root.gesture-kind = self.mode;
+                            } else if abs(self.mouse-x - self.pressed-x) > 14px {
+                                self.mode = 3;
+                            }
+                        }
+                        if self.mode == 1 || self.mode == 2 {
+                            root.gesture-value = max(0, min(1, self.start-value - (self.mouse-y - self.pressed-y) / (self.height * 0.8)));
+                            root.gesture-set(self.mode == 1, root.gesture-value);
+                        }
+                    }
+                }
+                gesture-hide := Timer {
+                    interval: 700ms;
+                    running: false;
+                    triggered => { self.running = false; root.gesture-kind = 0; }
                 }
                 if !root.playing: Text {
                     text: root.status;
@@ -1371,18 +1792,44 @@ export component PhoneApp inherits Window {
                     width: parent.width - 48px;
                 }
                 // Danmaku.
-                if root.dm-on: Rectangle {
+                if root.dm-on && !root.pip: Rectangle {
+                    opacity: root.dm-opacity / 100;
                     for d in root.danmaku: Text {
-                        x: parent.width - (root.now-ms - d.start) * (parent.width + 300px) / 8000;
+                        x: parent.width - (root.now-ms - d.start) * (parent.width + 300px) / root.dm-duration;
                         y: (root.wide && root.chrome-shown ? 66px : 8px) + mod(d.lane, root.lanes) * root.dm-size * 1.45;
                         text: d.text;
                         color: d.color;
                         font-size: root.dm-size;
                         font-weight: 650;
-                        stroke: #000000B3;
-                        stroke-width: 1.2px;
+                        stroke: root.dm-stroke ? #000000B3 : transparent;
+                        stroke-width: root.dm-stroke ? 1.2px : 0px;
                         stroke-style: outside;
                         wrap: no-wrap;
+                    }
+                }
+                if root.gesture-kind != 0: Rectangle {
+                    width: 200px;
+                    height: 44px;
+                    border-radius: 12px;
+                    background: #121317DE;
+                    border-width: 1px;
+                    border-color: #FFFFFF1A;
+                    HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        spacing: 10px;
+                        VerticalLayout { alignment: center; Icon { d: root.gesture-kind == 1 ? MeIcons.sun : MeIcons.volume; size: 20px; color: #F6F6F7; } }
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 100px;
+                                height: 4px;
+                                border-radius: 2px;
+                                background: #FFFFFF2E;
+                                Rectangle { x: 0; width: parent.width * root.gesture-value; border-radius: 2px; background: #F6F6F7; }
+                            }
+                        }
+                        Text { width: 36px; text: round(root.gesture-value * 100) + "%"; font-size: 12px; color: #F6F6F7; horizontal-alignment: right; vertical-alignment: center; }
                     }
                 }
                 // Portrait overlay: back on top, controls along the bottom.
@@ -1472,7 +1919,7 @@ export component PhoneApp inherits Window {
                         x: 16px;
                         spacing: 24px;
                         alignment: start;
-                        for t[i] in ["弹幕", "醒目留言", "主播", "关注"]: UnderlineTab {
+                        for t[i] in ["弹幕", root.super-chats.length > 0 ? "醒目留言 " + root.super-chats.length : "醒目留言", "主播", "关注"]: UnderlineTab {
                             label: t;
                             selected: root.room-tab == i;
                             accent-text: true;
@@ -1514,6 +1961,14 @@ export component PhoneApp inherits Window {
                                     wrap: word-wrap;
                                     horizontal-stretch: 1;
                                 }
+                                // The same words from others: one line, counted at its end.
+                                if m.count > 1: Text {
+                                    text: "等 " + m.count + " 人";
+                                    color: Theme.dim;
+                                    font-size: 13px;
+                                    vertical-alignment: top;
+                                    horizontal-stretch: 0;
+                                }
                             }
                             // Long press on someone's line offers to block them.
                             if !m.system: TouchArea {
@@ -1546,8 +2001,58 @@ export component PhoneApp inherits Window {
                         wrap: word-wrap;
                         vertical-alignment: top;
                     }
-                    if root.room-tab == 1 || root.room-tab == 3: Text {
-                        text: "暂无内容";
+                    if root.room-tab == 1: Flickable {
+                        content-height: sc-col.preferred-height;
+                        sc-col := VerticalLayout {
+                            width: parent.width;
+                            alignment: start;
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            padding-top: 12px;
+                            padding-bottom: 12px;
+                            spacing: 10px;
+                            if root.super-chats.length == 0: Text {
+                                height: 120px;
+                                text: "这场直播还没有醒目留言";
+                                color: Theme.muted;
+                                font-size: 13px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            for s in root.super-chats: Rectangle {
+                                border-radius: 12px;
+                                background: Theme.accent.transparentize(87%);
+                                border-width: 1px;
+                                border-color: Theme.accent.transparentize(60%);
+                                VerticalLayout {
+                                    padding: 12px;
+                                    spacing: 6px;
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Avatar { size: 24px; initial: s.initial; tint: s.tint; }
+                                        Text { text: s.user; font-size: 13px; font-weight: 600; color: Theme.text; overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }
+                                        Text { text: s.price; font-size: 13px; font-weight: 650; color: Theme.accent; vertical-alignment: center; }
+                                    }
+                                    Text { text: s.text; font-size: 13px; color: Theme.text; wrap: word-wrap; }
+                                    Rectangle {
+                                        height: 3px;
+                                        border-radius: 1.5px;
+                                        background: #FFFFFF14;
+                                        Rectangle { x: 0; width: parent.width * s.left; border-radius: 1.5px; background: Theme.accent.transparentize(33%); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if root.room-tab == 3: Flickable {
+                        content-height: root.follows.length * 68px + 20px;
+                        VerticalLayout {
+                            alignment: start;
+                            for e[i] in root.follows: EntryRow { entry: e; show-live: true; clicked => { root.open-follow(i); } }
+                        }
+                    }
+                    if root.room-tab == 3 && root.follows.length == 0: Text {
+                        text: "还没有关注的主播";
                         color: Theme.muted;
                         font-size: 13px;
                     }
@@ -1577,7 +2082,7 @@ export component PhoneApp inherits Window {
             }
 
             // Landscape: two floating bars over the video.
-            if root.wide && root.chrome-shown: Rectangle {
+            if root.wide && root.chrome-shown && !root.pip: Rectangle {
                 property <length> bar-w: min(660px, self.width - 48px);
                 LitSurface {
                     x: (parent.width - self.width) / 2;
@@ -1634,7 +2139,7 @@ export component PhoneApp inherits Window {
                         x: (parent.width - self.preferred-width) / 2;
                         width: self.preferred-width;
                         DanmakuBadge { on: root.dm-on; clicked => { root.dm-on = !root.dm-on; } }
-                        IconTap { d: Icons.dm-settings; size: 19px; ink: Theme.player-text; clicked => { root.soon("弹幕设置"); } }
+                        IconTap { d: Icons.dm-settings; size: 19px; ink: Theme.player-text; clicked => { root.sheet = 5; } }
                     }
                     right := HorizontalLayout {
                         x: parent.width - 10px - self.preferred-width;
@@ -1704,13 +2209,14 @@ export component PhoneApp inherits Window {
 
         // Toast.
         // ---------------- Bottom sheet: quality, block a user, about ----------------
-        if root.sheet != 0: Rectangle {
+        if root.sheet != 0 && !root.pip: Rectangle {
             background: #0000008C;
             TouchArea { clicked => { root.sheet = 0; } }
             LitSurface {
-                x: 14px;
-                y: parent.height - root.bottom-inset - 14px - self.height;
-                width: parent.width - 28px;
+                x: (parent.width - self.width) / 2;
+                // Typing a group name: up top, clear of the keyboard.
+                y: root.sheet == 7 ? root.top-inset + 56px : parent.height - root.bottom-inset - (root.wide ? 8px : 14px) - self.height;
+                width: min(parent.width - 28px, 460px);
                 height: sheet-col.preferred-height;
                 radius: 16px;
                 fill: Theme.panel;
@@ -1726,7 +2232,14 @@ export component PhoneApp inherits Window {
                         padding-right: 12px;
                         Text {
                             height: 44px;
-                            text: root.sheet == 1 ? "默认清晰度" : root.sheet == 2 ? "屏蔽用户「" + root.block-name + "」？" : "NeatLive " + root.version;
+                            text: root.sheet == 1 ? "默认清晰度"
+                                : root.sheet == 2 ? "屏蔽用户「" + root.block-name + "」？"
+                                : root.sheet == 4 ? "退出" + ["哔哩哔哩", "斗鱼", "抖音", "快手"][root.logout-site] + "账号？"
+                                : root.sheet == 5 ? "弹幕设置"
+                                : root.sheet == 6 ? "把「" + root.move-name + "」移到"
+                                : root.sheet == 7 ? "新建分组"
+                                : root.sheet == 8 ? root.offer-title
+                                : "NeatLive " + root.version;
                             font-size: 15px;
                             font-weight: Theme.w-strong;
                             color: Theme.text;
@@ -1810,6 +2323,144 @@ export component PhoneApp inherits Window {
                             }
                         }
                     }
+                    if root.sheet == 4: VerticalLayout {
+                        spacing: 10px;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            Text { text: "退出后按未登录的方式看直播，随时可以再登录。"; font-size: 13px; color: Theme.muted; wrap: word-wrap; }
+                        }
+                        SheetButtons {
+                            yes: "退出";
+                            danger: true;
+                            answered(yes) => { root.sheet = 0; if yes { root.logout(root.logout-site); } }
+                        }
+                    }
+                    if root.sheet == 5: VerticalLayout {
+                        PhoneSlider {
+                            label: "字号";
+                            minimum: 12;
+                            maximum: 28;
+                            value <=> root.dm-font;
+                            value-text: root.dm-font;
+                            changed => { root.dm-changed(); }
+                        }
+                        PhoneSlider {
+                            label: "不透明度";
+                            minimum: 20;
+                            maximum: 100;
+                            step: 5;
+                            value <=> root.dm-opacity;
+                            value-text: root.dm-opacity + "%";
+                            changed => { root.dm-changed(); }
+                        }
+                        PhoneSlider {
+                            label: "速度";
+                            minimum: 50;
+                            maximum: 200;
+                            step: 25;
+                            value <=> root.dm-speed;
+                            value-text: root.dm-speed < 75 ? "慢" : root.dm-speed < 100 ? "较慢" : root.dm-speed == 100 ? "正常" : root.dm-speed <= 150 ? "较快" : "快";
+                            changed => { root.dm-changed(); }
+                        }
+                        VerticalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            padding-top: 4px;
+                            padding-bottom: 8px;
+                            spacing: 8px;
+                            HorizontalLayout { height: 20px; Label { text: "显示区域"; font-size: 14px; } Rectangle { } }
+                            Segmented { options: ["1/4", "半屏", "3/4", "全屏"]; index <=> root.dm-area; picked => { root.dm-changed(); } }
+                        }
+                        SheetSwitch { label: "描边"; hint: "亮画面上更好认"; checked <=> root.dm-stroke; toggled => { root.dm-changed(); } }
+                        SheetSwitch { label: "进直播间时显示弹幕"; checked <=> root.dm-auto; toggled => { root.dm-changed(); } }
+                    }
+                    if root.sheet == 6: VerticalLayout {
+                        spacing: 2px;
+                        for t[i] in root.tags: SheetItem {
+                            text: t;
+                            selected: i == root.move-tag;
+                            clicked => { root.sheet = 0; root.move-follow(i); }
+                        }
+                        SheetItem {
+                            text: "未分组";
+                            selected: root.move-tag == -1;
+                            clicked => { root.sheet = 0; root.move-follow(-1); }
+                        }
+                        Rectangle { height: 9px; Rectangle { x: 12px; width: parent.width - 24px; height: 1px; background: #FFFFFF0D; } }
+                        SheetItem { text: "新建分组"; d: MeIcons.plus; ink: Theme.lite; clicked => { root.group-draft = ""; root.sheet = 7; } }
+                        SheetItem { text: "取消关注"; ink: #FF7A7F; clicked => { root.sheet = 0; root.unfollow-held(); } }
+                    }
+                    if root.sheet == 7: HorizontalLayout {
+                        padding-left: 4px;
+                        padding-right: 4px;
+                        padding-bottom: 4px;
+                        spacing: 8px;
+                        Rectangle {
+                            height: 40px;
+                            border-radius: 12px;
+                            background: Theme.bg;
+                            border-width: 1px;
+                            border-color: group-input.has-focus ? Theme.accent.transparentize(0.4) : Theme.border;
+                            if root.group-draft == "" && group-input.preedit-text == "": Text {
+                                x: 12px;
+                                height: parent.height;
+                                text: "分组名称";
+                                color: Theme.dim;
+                                font-size: 15px;
+                                vertical-alignment: center;
+                            }
+                            FocusScope {
+                                x: 12px;
+                                width: parent.width - 24px;
+                                key-pressed(e) => {
+                                    if e.text == Key.Back { keys.focus(); root.sheet = 0; return accept; }
+                                    return reject;
+                                }
+                                group-input := TextInput {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    vertical-alignment: center;
+                                    font-size: 15px;
+                                    color: Theme.text;
+                                    single-line: true;
+                                    text <=> root.group-draft;
+                                    init => { self.focus(); }
+                                    accepted => {
+                                        if root.group-draft != "" { keys.focus(); root.sheet = 0; root.add-group(root.group-draft); }
+                                    }
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: gl.width + 32px;
+                                height: 34px;
+                                border-radius: 17px;
+                                background: root.group-draft == "" ? Theme.raised : Theme.accent;
+                                gl := Label { text: "添加"; font-size: 14px; font-weight: Theme.w-strong; ink: root.group-draft == "" ? Theme.dim : Theme.on-accent; }
+                                TouchArea {
+                                    clicked => {
+                                        if root.group-draft != "" { keys.focus(); root.sheet = 0; root.add-group(root.group-draft); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if root.sheet == 8: VerticalLayout {
+                        spacing: 10px;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            Text { text: root.offer-body; font-size: 13px; color: Theme.muted; wrap: word-wrap; }
+                        }
+                        SheetButtons {
+                            no: "忽略";
+                            yes: "导入";
+                            answered(yes) => { root.sheet = 0; root.answer-offer(yes); }
+                        }
+                    }
                     if root.sheet == 3: HorizontalLayout {
                         padding-left: 12px;
                         padding-right: 12px;
@@ -1825,7 +2476,7 @@ export component PhoneApp inherits Window {
             }
         }
 
-        if root.toast != "": Rectangle {
+        if root.toast != "" && !root.pip: Rectangle {
             y: root.height - root.bottom-inset - 110px;
             x: (root.width - self.width) / 2;
             width: tt.width + 32px;

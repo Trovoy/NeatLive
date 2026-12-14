@@ -7,8 +7,10 @@
 //! tools/build-libmpv-android.sh in third_party/mpv-android).
 #![cfg(target_os = "android")]
 
+mod java;
+
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -16,10 +18,11 @@ use std::time::Duration;
 
 use live_core::{
     DanmakuEvent, LiveAnchorItem, LiveCategory, LiveMessage, LivePlayQuality, LiveRoomDetail, LiveRoomItem, LiveSite,
-    LiveSubCategory, PageResult,
+    LiveSubCategory, LiveSuperChat, PageResult,
 };
 use mpv_player::{Event, Player};
-use neat_shared::fmt::{format_online, name_hue, short_name, tint_for};
+use neat_shared::fmt::{format_online, merge_key, name_hue, short_name, tint_for};
+use neat_shared::sync;
 use neat_shared::images;
 use neat_shared::lines::preferred_quality;
 use neat_shared::shield::Shield;
@@ -29,7 +32,9 @@ use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 
 slint::include_modules!();
 
-const LANES: usize = 12;
+const LANES: usize = 32;
+/// Same words within this long from other people join one chat line.
+const MERGE_MS: i64 = 10_000;
 const CHAT_KEEP: usize = 200;
 
 fn rt() -> &'static tokio::runtime::Runtime {
@@ -143,6 +148,32 @@ struct App {
     history_rows: Rc<VecModel<Entry>>,
     rows_gen: Arc<AtomicU64>,
     shield: RefCell<Shield>,
+    /// Reconnect attempts since the stream last played.
+    retries: Cell<u32>,
+    retry_timer: slint::Timer,
+    /// The window is gone (app in the background, not in a small window).
+    hidden: Cell<bool>,
+    events_timer: slint::Timer,
+    // 醒目留言: shown cards and, per card, its id and time span (ms).
+    scs: Rc<VecModel<Sc>>,
+    sc_times: RefCell<Vec<(String, i64, i64)>>,
+    /// Chat merging: per merge key, when it was first said and by whom.
+    said: RefCell<HashMap<String, (i64, HashSet<String>)>>,
+    /// The follow a long press opened the group sheet for (site, room).
+    held_follow: RefCell<Option<(String, String)>>,
+    // 局域网同步.
+    lan: RefCell<Option<Arc<sync::Lan>>>,
+    lan_devices: Rc<VecModel<SyncDevice>>,
+    sync_stage: RefCell<Option<(sync::Kind, bool, Vec<serde_json::Value>)>>,
+    sync_waiting: RefCell<VecDeque<Offer>>,
+}
+
+/// A finished transfer waiting for 导入 or 忽略.
+struct Offer {
+    from: String,
+    kind: sync::Kind,
+    items: Vec<serde_json::Value>,
+    overwrite: bool,
 }
 
 #[unsafe(no_mangle)]
@@ -150,6 +181,8 @@ fn android_main(android: slint::android::AndroidApp) {
     android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("neatlive"));
     std::panic::set_hook(Box::new(|info| log::error!("panic: {info}")));
     hand_vm_to_ffmpeg(&android);
+    // Before the store loads: it decrypts saved logins with the Keystore.
+    java::init(&android);
     let cjk = use_system_cjk_font();
     if let Some(dir) = android.internal_data_path() {
         match system_ca_bundle(&dir) {
@@ -197,6 +230,18 @@ fn android_main(android: slint::android::AndroidApp) {
         history_rows: Rc::new(VecModel::default()),
         rows_gen: Arc::default(),
         shield: RefCell::default(),
+        retries: Cell::new(0),
+        retry_timer: slint::Timer::default(),
+        hidden: Cell::new(false),
+        events_timer: slint::Timer::default(),
+        scs: Rc::new(VecModel::default()),
+        sc_times: RefCell::default(),
+        said: RefCell::default(),
+        held_follow: RefCell::default(),
+        lan: RefCell::default(),
+        lan_devices: Rc::new(VecModel::default()),
+        sync_stage: RefCell::default(),
+        sync_waiting: RefCell::default(),
         sites,
     });
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
@@ -214,7 +259,35 @@ fn android_main(android: slint::android::AndroidApp) {
     ui.set_follows(app.follow_rows.clone().into());
     ui.set_history(app.history_rows.clone().into());
     ui.set_version(env!("CARGO_PKG_VERSION").into());
+    if let Some(name) = java::device_name() {
+        sync::set_device_name(name);
+    }
+    ui.set_super_chats(app.scs.clone().into());
+    ui.set_lan_devices(app.lan_devices.clone().into());
     app.show_settings();
+    app.restore_accounts();
+    let a = app.clone();
+    ui.on_dm_changed(move || a.save_dm_settings());
+    ui.on_gesture_begin(|bright| if bright { java::brightness() } else { java::volume() });
+    ui.on_gesture_set(|bright, v| if bright { java::set_brightness(v) } else { java::set_volume(v) });
+    let a = app.clone();
+    ui.on_pick_follow_group(move |_| a.rebuild_follows());
+    let a = app.clone();
+    ui.on_follow_menu(move |i| a.follow_menu(i as usize));
+    let a = app.clone();
+    ui.on_move_follow(move |t| a.move_follow(t));
+    let a = app.clone();
+    ui.on_add_group(move |name| a.add_group(name.trim()));
+    let a = app.clone();
+    ui.on_unfollow_held(move || a.unfollow_held());
+    let a = app.clone();
+    ui.on_set_lan(move |on| a.set_lan(on));
+    let a = app.clone();
+    ui.on_lan_rescan(move || a.lan_rescan());
+    let a = app.clone();
+    ui.on_lan_send(move |addr| a.lan_send(addr.to_string()));
+    let a = app.clone();
+    ui.on_answer_offer(move |yes| a.answer_offer(yes));
     let a = app.clone();
     ui.on_set_shield_on(move |on| a.set_setting(|s| s.shield_on = on));
     let a = app.clone();
@@ -266,7 +339,10 @@ fn android_main(android: slint::android::AndroidApp) {
     let a = app.clone();
     ui.on_toggle_pause(move || a.toggle_pause());
     let a = app.clone();
-    ui.on_reload(move || a.replay());
+    ui.on_reload(move || {
+        a.stop_retry();
+        a.replay();
+    });
     let a = app.clone();
     ui.on_pick_quality(move |i| a.pick_quality(i as usize));
     let a = app.clone();
@@ -307,9 +383,24 @@ fn android_main(android: slint::android::AndroidApp) {
         _ => {}
     });
     let a = app.clone();
+    ui.on_account(move |i| a.account_tapped(i as usize));
+    let a = app.clone();
+    ui.on_logout(move |i| a.logout(i as usize));
+    let a = app.clone();
+    ui.on_set_pip(move |on| {
+        a.set_setting(|s| s.pip = on);
+        java::set_pip_wanted(on && a.room.borrow().is_some());
+    });
+    let a = app.clone();
     ui.on_soon(move |what| a.toast(&format!("{what}还在做")));
 
     install_renderer(&ui, app.clone());
+    let a = app.clone();
+    app.events_timer.start(slint::TimerMode::Repeated, Duration::from_millis(250), move || {
+        while let Some(e) = java::take_event() {
+            a.java_event(e);
+        }
+    });
 
     // Drop danmaku that has scrolled off.
     let a = app.clone();
@@ -317,9 +408,11 @@ fn android_main(android: slint::android::AndroidApp) {
     sweep.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
         let Some(ui) = a.ui.upgrade() else { return };
         let now = ui.get_now_ms();
-        while a.dm.row_count() > 0 && now - a.dm.row_data(0).unwrap().start > 8500 {
+        let gone = ui.get_dm_duration() + 500;
+        while a.dm.row_count() > 0 && now - a.dm.row_data(0).unwrap().start > gone {
             a.dm.remove(0);
         }
+        a.tick_super_chats();
     });
 
     app.load_home();
@@ -563,6 +656,19 @@ impl App {
         ui.set_quality_pref(s.quality_pref.clamp(0, 2));
         ui.set_hwdec(s.hwdec);
         HWDEC.store(s.hwdec, Ordering::Relaxed);
+        ui.set_pip_on(s.pip);
+        let or = |v: i32, d: i32| if v > 0 { v } else { d };
+        ui.set_dm_font(or(s.dm_font_px, 18).clamp(12, 28) as f32);
+        ui.set_dm_opacity(or(s.dm_opacity_pct, 80).clamp(20, 100) as f32);
+        ui.set_dm_speed(or(s.dm_speed_pct, 100).clamp(50, 200) as f32);
+        ui.set_dm_area(match or(s.dm_area_pct, 50) {
+            ..=25 => 0,
+            26..=50 => 1,
+            51..=75 => 2,
+            _ => 3,
+        });
+        ui.set_dm_stroke(s.dm_stroke);
+        ui.set_dm_auto(s.dm_on);
         *self.shield.borrow_mut() = Shield::build(&s.shield_words, &s.shield_users);
         self.show_shield_lists();
     }
@@ -619,6 +725,345 @@ impl App {
             self.held.borrow_mut().retain(|l| l.system || !shield.blocks(&l.user, &l.text));
         }
         self.show_shield_lists();
+    }
+
+    fn save_dm_settings(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        self.set_setting(|s| {
+            s.dm_font_px = ui.get_dm_font().round() as i32;
+            s.dm_opacity_pct = ui.get_dm_opacity().round() as i32;
+            s.dm_speed_pct = ui.get_dm_speed().round() as i32;
+            s.dm_area_pct = [25, 50, 75, 100][ui.get_dm_area().clamp(0, 3) as usize];
+            s.dm_stroke = ui.get_dm_stroke();
+            s.dm_on = ui.get_dm_auto();
+        });
+        // Lanes may have shrunk.
+        self.lanes.borrow_mut().fill((i32::MIN, 0.0));
+    }
+
+    // ------------------------------------------------------------ 醒目留言
+
+    fn add_super_chat(&self, s: LiveSuperChat) {
+        let now = now_ms();
+        if s.end_time > 0 && s.end_time <= now {
+            return;
+        }
+        let id = s.id.clone().unwrap_or_else(|| format!("{}\u{1}{}\u{1}{}", s.user_name, s.message, s.start_time));
+        if self.sc_times.borrow().iter().any(|(i, ..)| *i == id) {
+            return;
+        }
+        let card = Sc {
+            user: s.user_name.clone().into(),
+            text: s.message.into(),
+            price: format!("¥{}", s.price).into(),
+            initial: initial(&s.user_name).into(),
+            tint: tint_for(&s.user_name),
+            left: 1.0,
+        };
+        // Newest first.
+        self.sc_times.borrow_mut().insert(0, (id, s.start_time, s.end_time));
+        self.scs.insert(0, card);
+        self.tick_super_chats();
+    }
+
+    /// Shrink each card's bar with its remaining time; drop finished ones.
+    fn tick_super_chats(&self) {
+        if self.scs.row_count() == 0 {
+            return;
+        }
+        let now = now_ms();
+        let mut times = self.sc_times.borrow_mut();
+        for i in (0..times.len()).rev() {
+            let (_, start, end) = times[i];
+            if end > 0 && end <= now {
+                times.remove(i);
+                self.scs.remove(i);
+                continue;
+            }
+            let left = if end > start && end > 0 { (end - now) as f32 / (end - start) as f32 } else { 1.0 };
+            if let Some(mut c) = self.scs.row_data(i) {
+                if (c.left - left).abs() > 0.001 {
+                    c.left = left.clamp(0.0, 1.0);
+                    self.scs.set_row_data(i, c);
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ chat merging
+
+    /// The same words from someone else within MERGE_MS add to the earlier
+    /// line's count instead of a new line; the same person repeating
+    /// themself adds nothing. True when the message was absorbed.
+    fn merge_chat(&self, user: &str, text: &str) -> bool {
+        let key = merge_key(text);
+        if key.is_empty() {
+            return false;
+        }
+        let now = now_ms();
+        let mut said = self.said.borrow_mut();
+        said.retain(|_, (at, _)| now - *at < MERGE_MS);
+        let Some((_, who)) = said.get_mut(&key) else {
+            said.insert(key, (now, HashSet::from([user.to_string()])));
+            return false;
+        };
+        if !who.insert(user.to_string()) {
+            return true;
+        }
+        let same = |l: &Line| !l.system && merge_key(&l.text) == key;
+        if let Some(l) = self.held.borrow_mut().iter_mut().rev().take(60).find(|l| same(l)) {
+            l.count = l.count.max(1) + 1;
+            return true;
+        }
+        let n = self.chat.row_count();
+        for i in (n.saturating_sub(60)..n).rev() {
+            let Some(mut l) = self.chat.row_data(i) else { continue };
+            if same(&l) {
+                l.count = l.count.max(1) + 1;
+                self.chat.set_row_data(i, l);
+                return true;
+            }
+        }
+        false
+    }
+
+    // ------------------------------------------------------------ follow groups
+
+    /// The chips: 全部, each group, then 未分组 (when anything is in one).
+    fn follow_filter(&self) -> (Vec<SharedString>, Option<String>) {
+        let store = self.store.borrow();
+        let d = &store.data;
+        if d.tags.is_empty() {
+            return (vec![], None);
+        }
+        let count = |t: &str| d.follows.iter().filter(|f| f.tag == t).count();
+        let mut chips = vec![format!("全部 {}", d.follows.len()).into()];
+        chips.extend(d.tags.iter().map(|t| format!("{t} {}", count(t)).into()));
+        chips.push(format!("未分组 {}", d.follows.iter().filter(|f| f.tag.is_empty() || !d.tags.contains(&f.tag)).count()).into());
+        let pick = self.ui.upgrade().map_or(0, |u| u.get_follow_chip()) as usize;
+        let tag = match pick {
+            0 => None,
+            i if i <= d.tags.len() => Some(d.tags[i - 1].clone()),
+            _ => Some(String::new()),
+        };
+        (chips, tag)
+    }
+
+    fn follow_menu(&self, i: usize) {
+        let Some(f) = self.follow_order.borrow().get(i).cloned() else { return };
+        let Some(ui) = self.ui.upgrade() else { return };
+        let tags = self.store.borrow().data.tags.clone();
+        ui.set_move_tag(tags.iter().position(|t| *t == f.tag).map_or(-1, |p| p as i32));
+        ui.set_tags(ModelRc::new(VecModel::from(tags.into_iter().map(SharedString::from).collect::<Vec<_>>())));
+        ui.set_move_name(f.user_name.clone().into());
+        *self.held_follow.borrow_mut() = Some((f.site, f.room_id));
+        ui.set_sheet(6);
+    }
+
+    fn move_follow(&self, t: i32) {
+        let Some((site, room)) = self.held_follow.borrow().clone() else { return };
+        {
+            let mut store = self.store.borrow_mut();
+            let tag = usize::try_from(t).ok().and_then(|i| store.data.tags.get(i).cloned()).unwrap_or_default();
+            store.set_tag(&site, &room, &tag);
+            store.save();
+        }
+        self.rebuild_follows();
+    }
+
+    fn add_group(&self, name: &str) {
+        if name.is_empty() {
+            return;
+        }
+        let index = {
+            let mut store = self.store.borrow_mut();
+            store.add_tag(name);
+            store.data.tags.iter().position(|t| t == name)
+        };
+        if let Some(i) = index {
+            self.move_follow(i as i32);
+        }
+    }
+
+    fn unfollow_held(&self) {
+        let Some((site, room)) = self.held_follow.borrow_mut().take() else { return };
+        {
+            let mut store = self.store.borrow_mut();
+            store.unfollow(&site, &room);
+            store.save();
+        }
+        if let (Some(ui), Some((s, item))) = (self.ui.upgrade(), self.current.borrow().as_ref()) {
+            if *s == site && item.room_id == room {
+                ui.set_followed(false);
+            }
+        }
+        self.rebuild_follows();
+        self.toast("已取消关注");
+    }
+
+    // ------------------------------------------------------------ 局域网同步
+
+    fn set_lan(&self, on: bool) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        self.lan_devices.set_vec(Vec::new());
+        java::set_multicast(on);
+        if !on {
+            self.lan.borrow_mut().take();
+            self.sync_stage.borrow_mut().take();
+            self.sync_waiting.borrow_mut().clear();
+            ui.set_lan_self("".into());
+            ui.set_lan_status("".into());
+            return;
+        }
+        let addrs = sync::local_addresses();
+        ui.set_lan_self(
+            format!(
+                "本机：{}{}",
+                sync::device_name(),
+                if addrs.is_empty() { String::new() } else { format!(" · {}", addrs.join("、")) }
+            )
+            .into(),
+        );
+        ui.set_lan_status("正在开启…".into());
+        let on_device: Arc<dyn Fn(sync::Device) + Send + Sync> = Arc::new(|d| on_ui(move |app| app.lan_device_found(d)));
+        let on_receive: Arc<dyn Fn(sync::Received) + Send + Sync> = Arc::new(|r| on_ui(move |app| app.sync_received(r)));
+        rt().spawn(async move {
+            let result = sync::Lan::start("0.0.0.0", sync::HTTP_PORT, on_device, on_receive).await;
+            on_ui(move |app| {
+                let Some(ui) = app.ui.upgrade() else { return };
+                match result {
+                    Ok(lan) if ui.get_lan_on() => {
+                        *app.lan.borrow_mut() = Some(Arc::new(lan));
+                        ui.set_lan_status("".into());
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        ui.set_lan_on(false);
+                        java::set_multicast(false);
+                        ui.set_lan_status(format!("局域网同步开不了：{e:#}").into());
+                    }
+                }
+            });
+        });
+    }
+
+    fn lan_device_found(&self, d: sync::Device) {
+        if self.lan.borrow().is_none() || self.lan_devices.iter().any(|x| x.address.as_str() == d.address) {
+            return;
+        }
+        let kind = match d.platform.as_str() {
+            "android" => "安卓",
+            "ios" => "iPhone / iPad",
+            "windows" => "Windows",
+            "macos" => "Mac",
+            "linux" => "Linux",
+            other => other,
+        };
+        self.lan_devices.push(SyncDevice {
+            name: if d.name.is_empty() { d.address.clone().into() } else { d.name.into() },
+            detail: format!("{kind} · {}", d.address).into(),
+            address: d.address.into(),
+        });
+    }
+
+    fn lan_rescan(&self) {
+        self.lan_devices.set_vec(Vec::new());
+        if let Some(lan) = self.lan.borrow().clone() {
+            rt().spawn(async move { lan.hello().await });
+        }
+    }
+
+    fn lan_send(&self, address: String) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let overwrite = ui.get_sync_overwrite();
+        let payload: Vec<(sync::Kind, Vec<serde_json::Value>)> = {
+            let store = self.store.borrow();
+            [sync::Kind::Follow, sync::Kind::Tag, sync::Kind::History, sync::Kind::Shield]
+                .into_iter()
+                .map(|k| (k, sync::export(&store.data, k)))
+                .collect()
+        };
+        ui.set_lan_status(format!("正在发送给 {address}…").into());
+        rt().spawn(async move {
+            let mut sent = vec![];
+            let mut err = None;
+            for (kind, items) in payload {
+                match sync::lan_send(&address, kind, items, overwrite).await {
+                    Ok(n) => sent.push(format!("{} {n} 条", kind.label())),
+                    Err(e) => {
+                        err = Some(format!("发送{}失败：{e:#}", kind.label()));
+                        break;
+                    }
+                }
+            }
+            let msg = err.unwrap_or_else(|| format!("已发送：{}", sent.join("、")));
+            on_ui(move |app| {
+                if let Some(ui) = app.ui.upgrade() {
+                    ui.set_lan_status(msg.into());
+                }
+            });
+        });
+    }
+
+    fn sync_received(&self, r: sync::Received) {
+        if self.lan.borrow().as_ref().map(|l| l.session().to_string()) != Some(r.session.clone()) {
+            return;
+        }
+        let (kind, last) = (r.kind, r.last);
+        let mut stage = self.sync_stage.borrow_mut();
+        if r.index <= 1 {
+            *stage = Some((r.kind, r.overwrite, Vec::new()));
+        }
+        match stage.as_mut() {
+            Some((k, _, items)) if *k == r.kind => items.extend(r.items),
+            _ => return,
+        }
+        if !last {
+            return;
+        }
+        let Some((_, overwrite, items)) = stage.take() else { return };
+        drop(stage);
+        self.sync_waiting.borrow_mut().push_back(Offer { from: r.from, kind, items, overwrite });
+        self.offer_next();
+    }
+
+    /// Ask about the oldest waiting transfer, unless a sheet is open.
+    fn offer_next(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        if ui.get_sheet() != 0 {
+            return;
+        }
+        let waiting = self.sync_waiting.borrow();
+        let Some(o) = waiting.front() else { return };
+        ui.set_offer_title(format!("{} 发来 {} 条{}", o.from, o.items.len(), o.kind.label()).into());
+        ui.set_offer_body(
+            if o.overwrite {
+                format!("对方选了覆盖：导入后，这台手机上原有的{}会被替换。", o.kind.label())
+            } else {
+                format!("合并到这台手机已有的{}里，不会删除已有的。", o.kind.label())
+            }
+            .into(),
+        );
+        ui.set_sheet(8);
+    }
+
+    fn answer_offer(&self, yes: bool) {
+        let Some(o) = self.sync_waiting.borrow_mut().pop_front() else { return };
+        let msg = if yes {
+            let n = sync::import(&mut self.store.borrow_mut(), o.kind, &o.items, o.overwrite);
+            self.store.borrow().save();
+            self.show_settings();
+            self.rebuild_follows();
+            self.rebuild_history();
+            format!("已导入{} {n} 条", o.kind.label())
+        } else {
+            format!("已忽略 {} 发来的{}", o.from, o.kind.label())
+        };
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_lan_status(msg.clone().into());
+        }
+        self.toast(&msg);
+        slint::Timer::single_shot(Duration::from_millis(300), || on_ui(|app| app.offer_next()));
     }
 
     fn set_setting(&self, f: impl FnOnce(&mut neat_shared::store::Settings)) {
@@ -814,7 +1259,11 @@ impl App {
         self.dm.clear();
         self.chat.clear();
         self.held.borrow_mut().clear();
+        self.said.borrow_mut().clear();
+        self.scs.clear();
+        self.sc_times.borrow_mut().clear();
         self.lanes.borrow_mut().fill((i32::MIN, 0.0));
+        ui.set_dm_on(self.store.borrow().data.settings.dm_on);
         ui.set_room_title(item.title.clone().into());
         ui.set_room_user(item.user_name.clone().into());
         ui.set_room_initial(initial(&item.user_name).into());
@@ -836,6 +1285,8 @@ impl App {
         ui.set_page(1);
         // The screen stays on while a room is open.
         window_flags(&self.android, WindowManagerFlags::KEEP_SCREEN_ON, WindowManagerFlags::empty());
+        self.stop_retry();
+        java::set_pip_wanted(self.store.borrow().data.settings.pip);
 
         let room_gen = self.room_gen.clone();
         let id = item.room_id.clone();
@@ -894,6 +1345,18 @@ impl App {
                             cur.title = d.title.clone();
                         }
                         app.start_danmaku(&site, &d, gen);
+                        // 醒目留言 already running when we came in.
+                        let (s2, d2) = (site.clone(), d.clone());
+                        rt().spawn(async move {
+                            let Ok(list) = s2.super_chats(&d2).await else { return };
+                            on_ui(move |app| {
+                                if app.room_gen.load(Ordering::SeqCst) == gen {
+                                    for s in list {
+                                        app.add_super_chat(s);
+                                    }
+                                }
+                            });
+                        });
                         *app.room.borrow_mut() = Some(Room { site, detail: d, qualities: qs, urls: p.urls, headers });
                         app.play_line(0);
                     }
@@ -962,7 +1425,7 @@ impl App {
                     // can only start in a lane once the last one there has
                     // fully entered the screen; with no free lane it is skipped.
                     let now = ui.get_now_ms();
-                    let speed = (ui.get_video_w() + 300.0) / 8000.0;
+                    let speed = (ui.get_video_w() + 300.0) / ui.get_dm_duration() as f32;
                     let font = ui.get_dm_size();
                     let est = message.chars().map(|c| if c.is_ascii() { 0.55 } else { 1.0 }).sum::<f32>() * font;
                     let n = (ui.get_lanes().max(1) as usize).min(LANES);
@@ -980,14 +1443,18 @@ impl App {
                         });
                     }
                 }
+                if self.merge_chat(&user_name, &message) {
+                    return;
+                }
                 let hue = name_hue(&user_name);
-                self.push_line(Line { user: user_name.into(), text: message.into(), hue, system: false });
+                self.push_line(Line { user: user_name.into(), text: message.into(), hue, system: false, count: 1 });
             }
             DanmakuEvent::Message(LiveMessage::Online(n)) => {
                 if let Some(r) = self.room.borrow().as_ref() {
                     ui.set_room_meta(meta(r.site.id(), r.detail.category_name.as_deref().unwrap_or(""), n).into());
                 }
             }
+            DanmakuEvent::Message(LiveMessage::SuperChat(s)) => self.add_super_chat(s),
             DanmakuEvent::Message(_) => {}
         }
     }
@@ -1034,8 +1501,29 @@ impl App {
     /// Lists the follows: live first, then not yet known, then offline,
     /// each in the order they were followed.
     fn rebuild_follows(&self) {
+        let (chips, tag) = self.follow_filter();
+        if let Some(ui) = self.ui.upgrade() {
+            if chips.is_empty() {
+                ui.set_follow_chip(0);
+            }
+            ui.set_follow_chips(ModelRc::new(VecModel::from(chips)));
+        }
         let state = self.follow_state.borrow();
-        let mut order = self.store.borrow().data.follows.clone();
+        let mut order = {
+            let store = self.store.borrow();
+            let tags = &store.data.tags;
+            store
+                .data
+                .follows
+                .iter()
+                .filter(|f| match &tag {
+                    None => true,
+                    Some(t) if t.is_empty() => f.tag.is_empty() || !tags.contains(&f.tag),
+                    Some(t) => f.tag == *t,
+                })
+                .cloned()
+                .collect::<Vec<_>>()
+        };
         let rank = |f: &Follow| match state.get(&(f.site.clone(), f.room_id.clone())) {
             Some((true, _)) => 0,
             None => 1,
@@ -1210,6 +1698,199 @@ impl App {
         }
         self.set_fullscreen(false);
         window_flags(&self.android, WindowManagerFlags::empty(), WindowManagerFlags::KEEP_SCREEN_ON);
+        self.stop_retry();
+        java::set_pip_wanted(false);
+        java::set_brightness(-1.0);
+    }
+
+    // ------------------------------------------------------------ accounts
+
+    fn site_by_id(&self, id: &str) -> Option<Arc<dyn LiveSite>> {
+        self.sites.iter().find(|s| s.id() == id).cloned()
+    }
+
+    /// Saved logins go to their sites at startup.
+    fn restore_accounts(&self) {
+        let s = self.store.borrow().data.settings.clone();
+        for (id, cookie, uid) in [
+            ("bilibili", &s.bili_cookie, s.bili_uid),
+            ("douyu", &s.douyu_cookie, 0),
+            ("douyin", &s.douyin_cookie, 0),
+            ("kuaishou", &s.kuaishou_cookie, 0),
+        ] {
+            if !cookie.is_empty() {
+                if let Some(site) = self.site_by_id(id) {
+                    site.set_account(cookie, uid);
+                }
+            }
+        }
+        self.show_accounts();
+    }
+
+    fn show_accounts(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let s = self.store.borrow().data.settings.clone();
+        let one = |cookie: &str, name: String| -> SharedString {
+            if cookie.is_empty() {
+                "未登录".into()
+            } else if name.is_empty() {
+                "已登录".into()
+            } else {
+                format!("已登录：{name}").into()
+            }
+        };
+        let rows = vec![
+            one(&s.bili_cookie, s.bili_name.clone()),
+            one(&s.douyu_cookie, live_core::sites::douyu::login::nickname(&s.douyu_cookie)),
+            one(&s.douyin_cookie, String::new()),
+            one(&s.kuaishou_cookie, String::new()),
+        ];
+        ui.set_accounts(ModelRc::new(VecModel::from(rows)));
+    }
+
+    /// Tapping an account row: log in, or (when logged in) ask to log out.
+    fn account_tapped(&self, i: usize) {
+        let id = ACCOUNT_SITES[i];
+        let logged = {
+            let s = &self.store.borrow().data.settings;
+            !match id {
+                "bilibili" => &s.bili_cookie,
+                "douyu" => &s.douyu_cookie,
+                "douyin" => &s.douyin_cookie,
+                _ => &s.kuaishou_cookie,
+            }
+            .is_empty()
+        };
+        if logged {
+            if let Some(ui) = self.ui.upgrade() {
+                ui.set_logout_site(i as i32);
+                ui.set_sheet(4);
+            }
+            return;
+        }
+        java::open_login(id, &login_page(id));
+    }
+
+    fn login_done(&self, site: &str, cookie: String) {
+        if cookie.is_empty() {
+            self.toast("没有登录");
+            return;
+        }
+        if site == "bilibili" {
+            rt().spawn(async move {
+                let r = live_core::sites::bilibili::login::account(&cookie).await;
+                on_ui(move |app| match r {
+                    Ok(Some(acc)) => {
+                        if let Some(s) = app.site_by_id("bilibili") {
+                            s.set_account(&cookie, acc.uid);
+                        }
+                        app.set_setting(|s| {
+                            s.bili_cookie = cookie;
+                            s.bili_uid = acc.uid;
+                            s.bili_name = acc.name;
+                            s.bili_face = acc.face;
+                        });
+                        app.show_accounts();
+                        app.toast("哔哩哔哩已登录");
+                    }
+                    Ok(None) => app.toast("哔哩哔哩没有登录成功，再试一次"),
+                    Err(e) => app.toast(&format!("登录检查失败：{e:#}")),
+                });
+            });
+            return;
+        }
+        if let Some(s) = self.site_by_id(site) {
+            s.set_account(&cookie, 0);
+        }
+        let name = short_name(site);
+        self.set_setting(|s| match site {
+            "douyu" => s.douyu_cookie = cookie,
+            "douyin" => s.douyin_cookie = cookie,
+            _ => s.kuaishou_cookie = cookie,
+        });
+        self.show_accounts();
+        self.toast(&format!("{name}已登录"));
+    }
+
+    fn logout(&self, i: usize) {
+        let id = ACCOUNT_SITES[i];
+        if let Some(s) = self.site_by_id(id) {
+            s.set_account("", 0);
+        }
+        self.set_setting(|s| match id {
+            "bilibili" => {
+                s.bili_cookie.clear();
+                s.bili_uid = 0;
+                s.bili_name.clear();
+                s.bili_face.clear();
+            }
+            "douyu" => s.douyu_cookie.clear(),
+            "douyin" => s.douyin_cookie.clear(),
+            _ => s.kuaishou_cookie.clear(),
+        });
+        java::clear_web_cookies();
+        self.show_accounts();
+        self.toast("已退出登录");
+    }
+
+    fn stop_retry(&self) {
+        self.retries.set(0);
+        self.retry_timer.stop();
+    }
+
+    /// The stream broke off: try again after a growing pause, every second
+    /// try with fresh addresses (they expire), and give up after six.
+    fn stream_lost(&self, why: &str) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        if ui.get_page() != 1 || self.room.borrow().is_none() || ui.get_paused() || self.hidden.get() {
+            return;
+        }
+        ui.set_playing(false);
+        let n = self.retries.get() + 1;
+        if n > 6 {
+            ui.set_status(format!("{why}，点刷新重试").into());
+            return;
+        }
+        self.retries.set(n);
+        let wait = [1, 2, 4, 6, 10, 15][n as usize - 1];
+        ui.set_status(format!("{why}，{wait} 秒后重连（第 {n} 次）").into());
+        let gen = self.room_gen.load(Ordering::SeqCst);
+        self.retry_timer.start(slint::TimerMode::SingleShot, Duration::from_secs(wait), move || {
+            on_ui(move |app| {
+                if app.room_gen.load(Ordering::SeqCst) != gen {
+                    return;
+                }
+                if let Some(ui) = app.ui.upgrade() {
+                    ui.set_status("正在重连…".into());
+                    if n % 2 == 0 {
+                        app.pick_quality(ui.get_quality() as usize);
+                    } else {
+                        app.replay();
+                    }
+                }
+            });
+        });
+    }
+
+    fn java_event(&self, e: Vec<String>) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        match e.first().map(String::as_str) {
+            Some("pip") => {
+                let on = e.get(1).is_some_and(|v| v == "1");
+                ui.set_pip(on);
+                if on {
+                    ui.set_menu(0);
+                    ui.set_sheet(0);
+                }
+            }
+            Some("login") => {
+                let site = e.get(1).cloned().unwrap_or_default();
+                let cookie = e.get(2).cloned().unwrap_or_default();
+                self.login_done(&site, cookie);
+            }
+            Some("log") => log::info!("java: {}", e[1..].join(" ")),
+            _ => {}
+        }
     }
 
     fn play_line(&self, i: usize) {
@@ -1334,6 +2015,75 @@ fn set_orientation(app: &slint::android::AndroidApp, o: i32) {
     }
 }
 
+/// The 账号 rows in 我的, in order.
+const ACCOUNT_SITES: [&str; 4] = ["bilibili", "douyu", "douyin", "kuaishou"];
+
+/// A desktop browser: the platforms' computer login pages offer password
+/// and SMS login, which their phone pages hand off to their own apps.
+const DESKTOP_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+/// Clicks the page's own "登录" button until a login dialog shows (Kuaishou
+/// opens on its live page without one).
+const OPEN_LOGIN_JS: &str = r#"(function () {
+  if (window.top !== window || window.__nlLogin) return;
+  window.__nlLogin = 1;
+  var tries = 0;
+  var timer = setInterval(function () {
+    tries++;
+    var text = document.body ? document.body.innerText : '';
+    if (tries > 40 || /APP登录|扫码登录|扫一扫|验证码登录|密码登录/.test(text)) { clearInterval(timer); return; }
+    var hit = Array.prototype.find.call(document.querySelectorAll('button,a,div,span'), function (e) {
+      return e.childElementCount === 0 && e.textContent.trim() === '登录' && e.offsetParent !== null;
+    });
+    if (hit) hit.click();
+  }, 500);
+})();"#;
+
+fn login_page(site: &str) -> java::Login {
+    let base = java::Login { title: "", url: "", cookie_urls: "", done_key: "", user_agent: DESKTOP_UA, script: "" };
+    match site {
+        "bilibili" => java::Login {
+            title: "登录哔哩哔哩",
+            // The phone page: password and SMS login on one narrow screen.
+            url: "https://passport.bilibili.com/h5-app/passport/login",
+            cookie_urls: "https://www.bilibili.com/ https://passport.bilibili.com/ https://m.bilibili.com/",
+            done_key: "SESSDATA",
+            user_agent: "",
+            ..base
+        },
+        "douyu" => java::Login {
+            title: "登录斗鱼",
+            // The site's own login dialog offers phone login; the passport
+            // page alone shows only a QR code.
+            url: "https://m.douyu.com/",
+            cookie_urls: "https://www.douyu.com/ https://m.douyu.com/ https://passport.douyu.com/",
+            user_agent: "",
+            done_key: "acf_auth",
+            script: OPEN_LOGIN_JS,
+            ..base
+        },
+        "douyin" => java::Login {
+            title: "登录抖音",
+            url: "https://www.douyin.com/",
+            cookie_urls: "https://live.douyin.com/ https://www.douyin.com/",
+            done_key: "sessionid",
+            ..base
+        },
+        _ => java::Login {
+            title: "登录快手",
+            url: "https://live.kuaishou.com/",
+            cookie_urls: "https://live.kuaishou.com/",
+            done_key: "userId",
+            script: OPEN_LOGIN_JS,
+            ..base
+        },
+    }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+}
+
 /// 硬件解码 as set in 我的, for the player made later on the render thread.
 static HWDEC: AtomicBool = AtomicBool::new(true);
 
@@ -1438,6 +2188,23 @@ fn install_renderer(ui: &PhoneApp, app: Rc<App>) {
         .set_rendering_notifier(move |state, api| match state {
             slint::RenderingState::BeforeRendering => {
                 let Some(ui) = weak.upgrade() else { return };
+                if let Some(p) = app.player.borrow().as_ref().filter(|p| !p.attached()) {
+                    // Back on screen: draw with the new window, and start the
+                    // stream again (it stood still while away).
+                    if let slint::GraphicsAPI::NativeOpenGL { get_proc_address } = api {
+                        if let Err(e) = p.attach_gl(get_proc_address) {
+                            log::error!("mpv attach: {e:#}");
+                        }
+                    }
+                    let _ = p.set_property(c"vid", "auto");
+                    app.hidden.set(false);
+                    let a = app.clone();
+                    slint::Timer::single_shot(Duration::ZERO, move || {
+                        if a.room.borrow().is_some() && a.ui.upgrade().is_some_and(|u| !u.get_paused()) {
+                            a.replay();
+                        }
+                    });
+                }
                 if app.player.borrow().is_none() {
                     let slint::GraphicsAPI::NativeOpenGL { get_proc_address } = api else {
                         ui.set_status("渲染接口不是 OpenGL，无法播放".into());
@@ -1497,7 +2264,15 @@ fn install_renderer(ui: &PhoneApp, app: Rc<App>) {
                 }
             }
             slint::RenderingState::RenderingTeardown => {
-                app.player.borrow_mut().take();
+                // The window is going away (the app left the screen). mpv
+                // stays; only its drawing goes, and the sound stops until
+                // the app is back.
+                app.hidden.set(true);
+                app.retry_timer.stop();
+                if let Some(p) = app.player.borrow().as_ref() {
+                    p.detach_gl();
+                    let _ = p.stop();
+                }
             }
             _ => {}
         })
@@ -1515,6 +2290,7 @@ impl App {
         for e in events {
             match e {
                 Event::PlaybackStarted => {
+                    self.stop_retry();
                     if ui.get_page() == 1 {
                         ui.set_playing(true);
                     }
@@ -1525,17 +2301,9 @@ impl App {
                 }
                 Event::Error(s) => {
                     log::error!("player: {s}");
-                    if ui.get_page() == 1 {
-                        ui.set_playing(false);
-                        ui.set_status(format!("播放出错：{s}").into());
-                    }
+                    self.stream_lost("播放出错");
                 }
-                Event::EndOfFile => {
-                    if ui.get_page() == 1 {
-                        ui.set_playing(false);
-                        ui.set_status("直播已结束或连接中断，点刷新重试".into());
-                    }
-                }
+                Event::EndOfFile => self.stream_lost("连接中断"),
                 _ => {}
             }
         }

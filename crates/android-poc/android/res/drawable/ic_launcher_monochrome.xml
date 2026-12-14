@@ -1,0 +1,10 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- The desktop logo's three stacked screens and play mark, inside the 66dp safe zone. -->
+    <group android:pivotX="128" android:pivotY="125" android:scaleX="0.36" android:scaleY="0.36" android:translateX="-74" android:translateY="-71">
+        <path android:fillColor="#FFFFFF" android:fillAlpha="0.55" android:pathData="M94,38 h68 a18,18 0 0 1 18,18 v34 a18,18 0 0 1 -18,18 h-68 a18,18 0 0 1 -18,-18 v-34 a18,18 0 0 1 18,-18 z"/>
+        <path android:fillColor="#FFFFFF" android:fillAlpha="0.75" android:pathData="M79,62 h98 a21,21 0 0 1 21,21 v38 a21,21 0 0 1 -21,21 h-98 a21,21 0 0 1 -21,-21 v-38 a21,21 0 0 1 21,-21 z"/>
+        <path android:fillColor="#FFFFFF" android:pathData="M66,92 h124 a26,26 0 0 1 26,26 v68 a26,26 0 0 1 -26,26 h-124 a26,26 0 0 1 -26,-26 v-68 a26,26 0 0 1 26,-26 z"/>
+        <path android:fillColor="#000000" android:strokeColor="#000000" android:strokeWidth="16" android:strokeLineJoin="round" android:pathData="M114,130 L114,176 L152,153 Z"/>
+    </group>
+</vector>

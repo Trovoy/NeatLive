@@ -1,0 +1,359 @@
+package io.github.trovoy.neatlive;
+
+import android.app.Activity;
+import android.app.Dialog;
+import android.app.NativeActivity;
+import android.app.PictureInPictureParams;
+import android.content.Context;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.media.AudioManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.util.Base64;
+import android.util.Rational;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
+import android.webkit.CookieManager;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
+import java.util.concurrent.ConcurrentLinkedQueue;
+
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
+
+/**
+ * The Rust app runs inside NativeActivity; this adds what only Java can do.
+ * Rust calls the public methods through JNI from its own thread and reads
+ * what happened with takeEvent() (one string per event, fields split by
+ * tabs), so nothing here calls back into native code.
+ */
+public class MainActivity extends NativeActivity {
+    private static final ConcurrentLinkedQueue<String> events = new ConcurrentLinkedQueue<>();
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private volatile boolean pipWanted;
+    private Dialog login;
+
+    public String takeEvent() {
+        return events.poll();
+    }
+
+    // ------------------------------------------------ picture in picture
+
+    /** Whether leaving the app now should shrink the video into a window. */
+    public void setPipWanted(boolean on) {
+        pipWanted = on;
+        if (Build.VERSION.SDK_INT >= 31) {
+            main.post(() -> {
+                try {
+                    setPictureInPictureParams(new PictureInPictureParams.Builder()
+                            .setAspectRatio(new Rational(16, 9))
+                            .setAutoEnterEnabled(on)
+                            .setSeamlessResizeEnabled(false)
+                            .build());
+                } catch (RuntimeException e) {
+                    events.add("log\tpip params: " + e);
+                }
+            });
+        }
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        // Android 12+ enters by itself (setAutoEnterEnabled).
+        if (pipWanted && Build.VERSION.SDK_INT < 31) {
+            try {
+                enterPictureInPictureMode(new PictureInPictureParams.Builder()
+                        .setAspectRatio(new Rational(16, 9)).build());
+            } catch (RuntimeException e) {
+                events.add("log\tpip: " + e);
+            }
+        }
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean in, Configuration config) {
+        super.onPictureInPictureModeChanged(in, config);
+        events.add(in ? "pip\t1" : "pip\t0");
+    }
+
+    // ------------------------------------------------ brightness and volume
+
+    /** This window's brightness 0..1; the system setting when it has none. */
+    public float getBrightness() {
+        float b = getWindow().getAttributes().screenBrightness;
+        if (b >= 0) return b;
+        try {
+            return Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS) / 255f;
+        } catch (Settings.SettingNotFoundException e) {
+            return 0.5f;
+        }
+    }
+
+    /** Only this window, and only until the app leaves; -1 follows the system again. */
+    public void setBrightness(float b) {
+        main.post(() -> {
+            Window w = getWindow();
+            WindowManager.LayoutParams p = w.getAttributes();
+            p.screenBrightness = b < 0 ? WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE : Math.max(0.01f, Math.min(1f, b));
+            w.setAttributes(p);
+        });
+    }
+
+    /** Media volume 0..1. */
+    public float getVolume() {
+        AudioManager a = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        int max = a.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        return max > 0 ? (float) a.getStreamVolume(AudioManager.STREAM_MUSIC) / max : 0f;
+    }
+
+    public void setVolume(float v) {
+        AudioManager a = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        int max = a.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        a.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round(Math.max(0f, Math.min(1f, v)) * max), 0);
+    }
+
+    // ------------------------------------------------ LAN sync
+
+    public String deviceName() {
+        String m = Build.MODEL == null ? "" : Build.MODEL;
+        String b = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER;
+        return m.toLowerCase().startsWith(b.toLowerCase()) ? m : (b + " " + m).trim();
+    }
+
+    private android.net.wifi.WifiManager.MulticastLock multicast;
+
+    /** Wi-Fi drops broadcast packets to save power unless this is held. */
+    public void setMulticast(boolean on) {
+        try {
+            if (multicast == null) {
+                android.net.wifi.WifiManager w = (android.net.wifi.WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                multicast = w.createMulticastLock("neatlive-sync");
+                multicast.setReferenceCounted(false);
+            }
+            if (on) multicast.acquire(); else multicast.release();
+        } catch (RuntimeException e) {
+            events.add("log\tmulticast: " + e);
+        }
+    }
+
+    // ------------------------------------------------ secrets
+
+    private static final String KEY = "neatlive-secrets";
+
+    private static SecretKey key() throws Exception {
+        KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+        ks.load(null);
+        if (ks.containsAlias(KEY)) {
+            return ((KeyStore.SecretKeyEntry) ks.getEntry(KEY, null)).getSecretKey();
+        }
+        KeyGenerator g = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+        g.init(new KeyGenParameterSpec.Builder(KEY, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build());
+        return g.generateKey();
+    }
+
+    /** Encrypted with a key that never leaves this phone's keystore; null on failure. */
+    public String seal(String plain) {
+        try {
+            Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(Cipher.ENCRYPT_MODE, key());
+            byte[] out = c.doFinal(plain.getBytes(StandardCharsets.UTF_8));
+            return Base64.encodeToString(c.getIV(), Base64.NO_WRAP) + "." + Base64.encodeToString(out, Base64.NO_WRAP);
+        } catch (Exception e) {
+            events.add("log\tseal: " + e);
+            return null;
+        }
+    }
+
+    public String unseal(String sealed) {
+        try {
+            int dot = sealed.indexOf('.');
+            byte[] iv = Base64.decode(sealed.substring(0, dot), Base64.NO_WRAP);
+            byte[] data = Base64.decode(sealed.substring(dot + 1), Base64.NO_WRAP);
+            Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128, iv));
+            return new String(c.doFinal(data), StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            events.add("log\tunseal: " + e);
+            return null;
+        }
+    }
+
+    // ------------------------------------------------ web login
+
+    private int dp(float v) {
+        return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+    }
+
+    private TextView label(String text, float sp, boolean bold, int color) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        t.setTextColor(color);
+        if (bold) t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        return t;
+    }
+
+    /**
+     * The platform's own login page, full screen. Done when doneKey shows up
+     * among the cookies sent to any of cookieUrls (split by spaces), or when
+     * 完成 is tapped. Reports "login\t<site>\t<cookie>" or "login\t<site>\t"
+     * when closed without one. The WebView keeps no cookies afterwards.
+     */
+    public void openLogin(String site, String title, String url, String cookieUrls, String doneKey, String userAgent, String script) {
+        main.post(() -> {
+            if (login != null) return;
+            CookieManager cm = CookieManager.getInstance();
+            cm.removeAllCookies(null);
+            cm.flush();
+
+            Dialog d = new Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen);
+            login = d;
+            int bg = Color.rgb(0x11, 0x12, 0x15);
+            LinearLayout root = new LinearLayout(this);
+            root.setOrientation(LinearLayout.VERTICAL);
+            root.setBackgroundColor(bg);
+            root.setFitsSystemWindows(true);
+
+            // Header as in the app: back, title, 完成 capsule.
+            LinearLayout bar = new LinearLayout(this);
+            bar.setGravity(Gravity.CENTER_VERTICAL);
+            bar.setPadding(dp(4), 0, dp(16), 0);
+            TextView back = label("‹", 30, false, Color.rgb(0xF6, 0xF6, 0xF7));
+            back.setGravity(Gravity.CENTER);
+            back.setPadding(0, 0, 0, dp(4));
+            bar.addView(back, new LinearLayout.LayoutParams(dp(44), dp(44)));
+            TextView head = label(title, 18, true, Color.rgb(0xF6, 0xF6, 0xF7));
+            bar.addView(head, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            TextView done = label("完成", 14, true, Color.rgb(0x24, 0x14, 0x08));
+            done.setGravity(Gravity.CENTER);
+            done.setPadding(dp(16), 0, dp(16), 0);
+            GradientDrawable pill = new GradientDrawable();
+            pill.setColor(Color.rgb(0xFF, 0x90, 0x53));
+            pill.setCornerRadius(dp(17));
+            done.setBackground(pill);
+            bar.addView(done, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)));
+            root.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)));
+
+            WebView web = new WebView(this);
+            WebSettings s = web.getSettings();
+            s.setJavaScriptEnabled(true);
+            s.setDomStorageEnabled(true);
+            s.setMediaPlaybackRequiresUserGesture(true);
+            s.setUseWideViewPort(true);
+            s.setLoadWithOverviewMode(true);
+            s.setBuiltInZoomControls(true);
+            s.setDisplayZoomControls(false);
+            if (userAgent != null && !userAgent.isEmpty()) s.setUserAgentString(userAgent);
+            cm.setAcceptCookie(true);
+            cm.setAcceptThirdPartyCookies(web, true);
+            web.setWebViewClient(new WebViewClient() {
+                @Override
+                public void onPageFinished(WebView view, String u) {
+                    if (script != null && !script.isEmpty()) view.evaluateJavascript(script, null);
+                }
+            });
+            root.addView(web, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+            TextView hint = label("在平台的网页上登录，登好后会自动返回，也可以点右上角「完成」。\n登录信息用系统密钥库加密，只存在这台手机上，同步时不会发出去。", 12, false, Color.rgb(0x99, 0x9C, 0xA7));
+            hint.setGravity(Gravity.CENTER);
+            hint.setPadding(dp(20), dp(12), dp(20), dp(16));
+            hint.setLineSpacing(0, 1.3f);
+            root.addView(hint, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            String[] urls = cookieUrls.split(" ");
+            final boolean[] finished = {false};
+            Runnable finish = () -> {
+                if (finished[0]) return;
+                finished[0] = true;
+                StringBuilder all = new StringBuilder();
+                java.util.HashSet<String> seen = new java.util.HashSet<>();
+                for (String u : urls) {
+                    String c = cm.getCookie(u);
+                    if (c == null) continue;
+                    for (String part : c.split(";")) {
+                        String p = part.trim();
+                        int eq = p.indexOf('=');
+                        if (eq <= 0 || !seen.add(p.substring(0, eq))) continue;
+                        if (all.length() > 0) all.append("; ");
+                        all.append(p);
+                    }
+                }
+                String cookie = all.toString();
+                boolean ok = false;
+                for (String part : cookie.split("; ")) {
+                    if (part.startsWith(doneKey + "=") && part.length() > doneKey.length() + 1) ok = true;
+                }
+                events.add("login\t" + site + "\t" + (ok ? cookie : ""));
+                cm.removeAllCookies(null);
+                cm.flush();
+                web.stopLoading();
+                web.destroy();
+                d.dismiss();
+                login = null;
+            };
+            Runnable poll = new Runnable() {
+                @Override
+                public void run() {
+                    if (finished[0]) return;
+                    for (String u : urls) {
+                        String c = cm.getCookie(u);
+                        if (c != null && (c.startsWith(doneKey + "=") || c.contains("; " + doneKey + "="))) {
+                            // Let the page finish setting the rest.
+                            main.postDelayed(finish, 1500);
+                            return;
+                        }
+                    }
+                    main.postDelayed(this, 1000);
+                }
+            };
+            done.setOnClickListener(v -> finish.run());
+            back.setOnClickListener(v -> finish.run());
+            d.setOnCancelListener(x -> finish.run());
+            d.setContentView(root);
+            Window w = d.getWindow();
+            if (w != null) {
+                w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+                w.setStatusBarColor(bg);
+                w.setNavigationBarColor(bg);
+                w.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+            }
+            d.show();
+            web.loadUrl(url);
+            main.postDelayed(poll, 1000);
+        });
+    }
+
+    /** Forget a site's web session (logging out). */
+    public void clearWebCookies() {
+        main.post(() -> {
+            CookieManager.getInstance().removeAllCookies(null);
+            CookieManager.getInstance().flush();
+        });
+    }
+}
