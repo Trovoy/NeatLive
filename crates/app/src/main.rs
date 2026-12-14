@@ -401,9 +401,12 @@ fn accent_color(i: i32) -> Color {
     Color::from_rgb_u8((c >> 16) as u8, (c >> 8) as u8, c as u8)
 }
 
-/// Which of the chat name colours a user gets (stable per name).
+/// Which of the six chat name colours a user gets (stable per name). FNV-1a,
+/// scaled by its high bits: a plain ×31 hash taken mod 6 gave most Chinese
+/// names the same colour.
 fn name_hue(name: &str) -> i32 {
-    (name.bytes().fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32)) % 6) as i32
+    let h = name.bytes().fold(0x811C_9DC5u32, |a, b| (a ^ b as u32).wrapping_mul(0x0100_0193));
+    ((h as u64 * 6) >> 32) as i32
 }
 
 fn format_online(n: i64) -> String {
@@ -4687,6 +4690,15 @@ mod merge_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chinese_names_get_different_colours() {
+        let names = ["岚藏", "神也闲云野鹤", "忠州入秦庭", "羡慕私了", "盘盘", "小明", "路君", "星空-1", "小懒猫", "同类丶"];
+        let hues: std::collections::HashSet<i32> = names.iter().map(|n| name_hue(n)).collect();
+        assert!(hues.len() >= 4, "only {} colours for {} names", hues.len(), names.len());
+        assert!(hues.iter().all(|h| (0..6).contains(h)));
+        assert_eq!(name_hue("岚藏"), name_hue("岚藏"));
+    }
 
     #[test]
     fn pasted_cookies_are_normalized() {
