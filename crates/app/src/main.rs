@@ -13,6 +13,8 @@ mod winsys;
 
 use neat_shared::clock::local_time;
 use neat_shared::fmt::{format_online, name_hue, short_name, tint_for};
+use neat_shared::shield::Shield;
+use neat_shared::lines::preferred_quality;
 use neat_shared::{images, lines, store, sync};
 
 use std::cell::{Cell, RefCell};
@@ -200,45 +202,6 @@ struct MultiRoom {
 /// Most rooms watched together; each one decodes its own stream.
 const MULTI_LIMIT: usize = 9;
 
-/// Danmaku filter built from the keyword and user lists.
-#[derive(Default)]
-struct Shield {
-    words: Vec<Matcher>,
-    users: std::collections::HashSet<String>,
-}
-
-enum Matcher {
-    Plain(String),
-    Re(regex::Regex),
-}
-
-impl Shield {
-    fn build(words: &[String], users: &[String]) -> Shield {
-        let words = words
-            .iter()
-            .filter_map(|w| match w.strip_prefix('/').and_then(|r| r.strip_suffix('/')) {
-                Some(re) if !re.is_empty() => regex::Regex::new(re).ok().map(Matcher::Re),
-                _ => Some(Matcher::Plain(w.to_lowercase())),
-            })
-            .collect();
-        Shield { words, users: users.iter().cloned().collect() }
-    }
-
-    fn blocks(&self, user: &str, text: &str) -> bool {
-        if self.users.contains(user) {
-            return true;
-        }
-        if self.words.is_empty() {
-            return false;
-        }
-        let lower = text.to_lowercase();
-        self.words.iter().any(|m| match m {
-            Matcher::Plain(w) => lower.contains(w.as_str()),
-            Matcher::Re(re) => re.is_match(text),
-        })
-    }
-}
-
 const AUTO_EXIT_MINUTES: [u64; 5] = [30, 60, 90, 120, 180];
 const FOLLOW_INTERVAL_MINUTES: [u64; 5] = [5, 10, 20, 30, 60];
 
@@ -270,14 +233,6 @@ fn player_options(ui: &AppWindow) -> Vec<(String, String)> {
 }
 
 /// Index of the preferred quality in a best-first list.
-fn preferred_quality(count: usize, pref: i32) -> usize {
-    match (count, pref) {
-        (0, _) => 0,
-        (n, 1) => n / 2,
-        (n, 2) => n - 1,
-        _ => 0,
-    }
-}
 
 /// True when a point lies on some connected monitor.
 #[cfg(windows)]
@@ -4649,19 +4604,6 @@ mod tests {
         assert!(get(&m).is_empty());
     }
 
-    #[test]
-    fn shield_matches_words_regex_and_users() {
-        let s = Shield::build(
-            &["广告".into(), "/\\d{6,}/".into(), "ABC".into()],
-            &["spammer".into()],
-        );
-        assert!(s.blocks("a", "看广告了"));
-        assert!(s.blocks("a", "加群 1234567"));
-        assert!(!s.blocks("a", "12345"));
-        assert!(s.blocks("a", "abc 大小写不敏感"));
-        assert!(s.blocks("spammer", "正常内容"));
-        assert!(!s.blocks("someone", "正常内容"));
-    }
 
     #[test]
     fn bad_regex_is_ignored() {
@@ -4689,11 +4631,4 @@ mod tests {
         assert_eq!(room_id_from_input("王者"), None);
     }
 
-    #[test]
-    fn quality_preference() {
-        assert_eq!(preferred_quality(0, 2), 0);
-        assert_eq!(preferred_quality(4, 0), 0);
-        assert_eq!(preferred_quality(4, 1), 2);
-        assert_eq!(preferred_quality(4, 2), 3);
-    }
 }

@@ -194,8 +194,28 @@ fn vendor(host: &str) -> Option<String> {
     None
 }
 
+/// Which quality to start a room at: 0 highest (first), 1 middle, 2 lowest.
+pub fn preferred_quality(count: usize, pref: i32) -> usize {
+    match (count, pref) {
+        (0, _) => 0,
+        (n, 1) => n / 2,
+        (n, 2) => n - 1,
+        _ => 0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn quality_preference() {
+        assert_eq!(preferred_quality(0, 2), 0);
+        assert_eq!(preferred_quality(4, 0), 0);
+        assert_eq!(preferred_quality(4, 1), 2);
+        assert_eq!(preferred_quality(4, 2), 3);
+    }
+
     use super::hints;
 
     fn h(urls: &[&str]) -> Vec<String> {

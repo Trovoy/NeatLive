@@ -7,6 +7,7 @@ pub mod fmt;
 pub mod images;
 pub mod lines;
 pub mod secret;
+pub mod shield;
 pub mod store;
 pub mod sync;
 

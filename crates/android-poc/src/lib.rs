@@ -10,7 +10,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -21,6 +21,8 @@ use live_core::{
 use mpv_player::{Event, Player};
 use neat_shared::fmt::{format_online, name_hue, short_name, tint_for};
 use neat_shared::images;
+use neat_shared::lines::preferred_quality;
+use neat_shared::shield::Shield;
 use neat_shared::store::{now_secs, Follow, HistoryEntry, Store};
 use slint::android::android_activity::WindowManagerFlags;
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
@@ -140,6 +142,7 @@ struct App {
     follows_gen: Arc<AtomicU64>,
     history_rows: Rc<VecModel<Entry>>,
     rows_gen: Arc<AtomicU64>,
+    shield: RefCell<Shield>,
 }
 
 #[unsafe(no_mangle)]
@@ -193,6 +196,7 @@ fn android_main(android: slint::android::AndroidApp) {
         follows_gen: Arc::default(),
         history_rows: Rc::new(VecModel::default()),
         rows_gen: Arc::default(),
+        shield: RefCell::default(),
         sites,
     });
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
@@ -209,6 +213,24 @@ fn android_main(android: slint::android::AndroidApp) {
     ui.set_home_status("正在加载…".into());
     ui.set_follows(app.follow_rows.clone().into());
     ui.set_history(app.history_rows.clone().into());
+    ui.set_version(env!("CARGO_PKG_VERSION").into());
+    app.show_settings();
+    let a = app.clone();
+    ui.on_set_shield_on(move |on| a.set_setting(|s| s.shield_on = on));
+    let a = app.clone();
+    ui.on_add_shield(move |users, text| a.edit_shield(users, Some(text.to_string()), None));
+    let a = app.clone();
+    ui.on_remove_shield(move |users, i| a.edit_shield(users, None, Some(i as usize)));
+    let a = app.clone();
+    ui.on_set_quality_pref(move |i| a.set_setting(|s| s.quality_pref = i));
+    let a = app.clone();
+    ui.on_set_hwdec(move |on| {
+        a.set_setting(|s| s.hwdec = on);
+        HWDEC.store(on, Ordering::Relaxed);
+        if let Some(p) = a.player.borrow().as_ref() {
+            let _ = p.set_property(c"hwdec", if on { "auto-safe" } else { "no" });
+        }
+    });
     neat_shared::store::set_reporter(|msg| on_ui(move |app| app.toast(&msg)));
 
     let a = app.clone();
@@ -531,6 +553,85 @@ impl App {
         self.open(site, item);
     }
 
+    // ---------- 我的 and 屏蔽词 ----------
+
+    /// Shows the saved settings on 我的 and 屏蔽词.
+    fn show_settings(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let s = self.store.borrow().data.settings.clone();
+        ui.set_shield_on(s.shield_on);
+        ui.set_quality_pref(s.quality_pref.clamp(0, 2));
+        ui.set_hwdec(s.hwdec);
+        HWDEC.store(s.hwdec, Ordering::Relaxed);
+        *self.shield.borrow_mut() = Shield::build(&s.shield_words, &s.shield_users);
+        self.show_shield_lists();
+    }
+
+    /// The two lists, and the chips wrapped into rows across the screen.
+    fn show_shield_lists(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let s = &self.store.borrow().data.settings;
+        let width = ui.window().size().width as f32 / ui.window().scale_factor() - 32.0;
+        for users in [false, true] {
+            let list = if users { &s.shield_users } else { &s.shield_words };
+            let names: Vec<SharedString> = list.iter().map(SharedString::from).collect();
+            let (chips, height) = wrap_chips(list, width);
+            if users {
+                ui.set_shield_users(ModelRc::new(VecModel::from(names)));
+                ui.set_shield_user_chips(ModelRc::new(VecModel::from(chips)));
+                ui.set_shield_users_height(height);
+            } else {
+                ui.set_shield_words(ModelRc::new(VecModel::from(names)));
+                ui.set_shield_word_chips(ModelRc::new(VecModel::from(chips)));
+                ui.set_shield_words_height(height);
+            }
+        }
+    }
+
+    fn edit_shield(&self, users: bool, add: Option<String>, remove: Option<usize>) {
+        {
+            let mut store = self.store.borrow_mut();
+            let s = &mut store.data.settings;
+            let list = if users { &mut s.shield_users } else { &mut s.shield_words };
+            if let Some(t) = add.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) {
+                if list.contains(&t) {
+                    drop(store);
+                    self.toast("已经在列表里了");
+                    return;
+                }
+                list.push(t);
+            }
+            if let Some(i) = remove.filter(|&i| i < list.len()) {
+                list.remove(i);
+            }
+            *self.shield.borrow_mut() = Shield::build(&s.shield_words, &s.shield_users);
+            store.save();
+        }
+        // What is already on screen goes too.
+        if self.store.borrow().data.settings.shield_on {
+            let shield = self.shield.borrow();
+            for i in (0..self.chat.row_count()).rev() {
+                let l = self.chat.row_data(i).unwrap();
+                if !l.system && shield.blocks(&l.user, &l.text) {
+                    self.chat.remove(i);
+                }
+            }
+            self.held.borrow_mut().retain(|l| l.system || !shield.blocks(&l.user, &l.text));
+        }
+        self.show_shield_lists();
+    }
+
+    fn set_setting(&self, f: impl FnOnce(&mut neat_shared::store::Settings)) {
+        let mut store = self.store.borrow_mut();
+        f(&mut store.data.settings);
+        store.save();
+    }
+
+    /// Whether a chat message is hidden by 屏蔽词.
+    fn blocked(&self, user: &str, text: &str) -> bool {
+        self.store.borrow().data.settings.shield_on && self.shield.borrow().blocks(user, text)
+    }
+
     // ---------- Search ----------
 
     fn search(&self) {
@@ -738,16 +839,18 @@ impl App {
 
         let room_gen = self.room_gen.clone();
         let id = item.room_id.clone();
+        let pref = self.store.borrow().data.settings.quality_pref;
         rt().spawn(async move {
-            let r: anyhow::Result<(LiveRoomDetail, Vec<LivePlayQuality>, live_core::LivePlayUrl)> = async {
+            let r: anyhow::Result<(LiveRoomDetail, Vec<LivePlayQuality>, live_core::LivePlayUrl, usize)> = async {
                 let d = site.room_detail(&id).await?;
                 if !d.status {
                     anyhow::bail!("主播已下播");
                 }
                 let qs = site.play_qualities(&d).await?;
-                let q = qs.first().ok_or_else(|| anyhow::anyhow!("没有可用的清晰度"))?;
+                let qi = preferred_quality(qs.len(), pref);
+                let q = qs.get(qi).ok_or_else(|| anyhow::anyhow!("没有可用的清晰度"))?;
                 let p = site.play_urls(&d, q).await?;
-                Ok((d, qs, p))
+                Ok((d, qs, p, qi))
             }
             .await;
             if room_gen.load(Ordering::SeqCst) != gen {
@@ -760,7 +863,8 @@ impl App {
                 }
                 let Some(ui) = app.ui.upgrade() else { return };
                 match r {
-                    Ok((d, qs, p)) => {
+                    Ok((d, qs, p, qi)) => {
+                        ui.set_quality(qi as i32);
                         ui.set_room_title(d.title.clone().into());
                         ui.set_room_user(d.user_name.clone().into());
                         ui.set_room_meta(
@@ -850,6 +954,9 @@ impl App {
                 self.push_line(Line { text: "弹幕断开，正在重连…".into(), system: true, ..Default::default() });
             }
             DanmakuEvent::Message(LiveMessage::Chat { user_name, message, color }) => {
+                if self.blocked(&user_name, &message) {
+                    return;
+                }
                 if ui.get_dm_on() {
                     // Same speed for every item, as in phone.slint: an item
                     // can only start in a lane once the last one there has
@@ -1227,6 +1334,28 @@ fn set_orientation(app: &slint::android::AndroidApp, o: i32) {
     }
 }
 
+/// 硬件解码 as set in 我的, for the player made later on the render thread.
+static HWDEC: AtomicBool = AtomicBool::new(true);
+
+/// Places chips (text plus the × button, 34 tall, 8 apart) in rows across
+/// `width`; returns their places and the total height. Widths are
+/// estimated like the danmaku's: CJK one em, ASCII about 0.6 em at 14 px.
+fn wrap_chips(list: &[String], width: f32) -> (Vec<ShieldItem>, f32) {
+    let mut out = Vec::new();
+    let (mut x, mut y) = (0.0f32, 0.0f32);
+    for t in list {
+        let text: f32 = t.chars().map(|c| if c.is_ascii() { 0.62 } else { 1.0 }).sum::<f32>() * 14.0;
+        let w = (text + 48.0).min(width);
+        if x > 0.0 && x + w > width {
+            x = 0.0;
+            y += 42.0;
+        }
+        out.push(ShieldItem { text: t.into(), x, y });
+        x += w + 8.0;
+    }
+    (out, if list.is_empty() { 0.0 } else { y + 34.0 })
+}
+
 /// The phone's trusted CA certificates as one PEM file, for mpv's HTTPS.
 static CA_FILE: OnceLock<String> = OnceLock::new();
 
@@ -1316,6 +1445,9 @@ fn install_renderer(ui: &PhoneApp, app: Rc<App>) {
                     };
                     match Player::new(get_proc_address) {
                         Ok(p) => {
+                            if !HWDEC.load(Ordering::Relaxed) {
+                                let _ = p.set_property(c"hwdec", "no");
+                            }
                             if let Some(ca) = CA_FILE.get() {
                                 if let Err(e) = p.set_property(c"tls-ca-file", ca) {
                                     log::error!("tls-ca-file: {e:#}");

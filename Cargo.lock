@@ -3465,6 +3465,7 @@ dependencies = [
  "image",
  "libc",
  "live-core",
+ "regex",
  "reqwest",
  "serde",
  "serde_json",
