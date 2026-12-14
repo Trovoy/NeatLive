@@ -791,8 +791,8 @@ impl App {
             s.dm_stroke = ui.get_dm_stroke();
             s.dm_on = ui.get_dm_auto();
         });
-        // Lanes may have shrunk.
-        self.lanes.borrow_mut().fill((i32::MIN, 0.0));
+        // Lanes keep what is in them: new items wait for their lane to clear.
+        // Items in lanes past a smaller area are hidden (phone.slint).
     }
 
     // ------------------------------------------------------------ 醒目留言

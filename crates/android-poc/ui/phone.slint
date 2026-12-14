@@ -1117,20 +1117,45 @@ export component PhoneApp inherits Window {
 
     title: "NeatLive";
     // Transparent in the room while video plays: mpv draws underneath first.
-    background: root.page == 1 && root.playing ? transparent : Theme.bg;
+    background: root.page == 1 && root.playing && !root.closing ? transparent : Theme.bg;
     default-font-family: Theme.ui-font;
     default-font-size: 14px;
 
+    // Going back: the page on top animates away, then the page changes.
+    property <bool> closing;
+    property <int> closing-page;
+    property <int> back-action;
+    function close-page(action: int) {
+        if root.closing { return; }
+        root.back-action = action;
+        root.closing-page = root.page;
+        root.closing = true;
+        closing-timer.running = true;
+    }
+    function finish-back() {
+        root.closing = false;
+        // The app moved on meanwhile (a login finished, say): leave it be.
+        if root.page != root.closing-page { return; }
+        if root.back-action == 1 { root.leave-room(); }
+        else if root.back-action == 3 { root.page = root.shield-return; }
+        else if root.back-action == 5 { root.qr-close(); }
+        else { root.page = 0; }
+    }
+    closing-timer := Timer {
+        interval: 170ms;
+        running: false;
+        triggered => { self.running = false; root.finish-back(); }
+    }
+
     public function back() -> bool {
+        if root.closing { return true; }
         if root.sheet != 0 { root.sheet = 0; return true; }
         if root.menu != 0 { root.menu = 0; return true; }
         if root.page == 1 && root.wide { root.set-fullscreen(false); return true; }
-        if root.page == 1 { root.leave-room(); return true; }
-        if root.page == 2 { root.page = 0; return true; }
-        if root.page == 3 { root.page = root.shield-return; return true; }
-        if root.page == 4 { root.page = 0; return true; }
-        if root.page == 5 { root.qr-close(); return true; }
-        if root.page == 6 { root.page = 0; return true; }
+        if root.page == 1 { root.close-page(1); return true; }
+        if root.page == 3 { root.close-page(3); return true; }
+        if root.page == 5 { root.close-page(5); return true; }
+        if root.page >= 2 { root.close-page(0); return true; }
         if root.nav == 2 && root.area != "" { root.area = ""; return true; }
         if root.nav != 0 { root.nav = 0; return true; }
         return false;
@@ -1459,6 +1484,9 @@ export component PhoneApp inherits Window {
             opacity: 0;
             animate x { duration: 280ms; easing: cubic-bezier(0.2, 0, 0, 1); }
             animate opacity { duration: 180ms; easing: ease-out; }
+            // And back out when closed.
+            property <bool> out: root.closing;
+            changed out => { if self.out { self.x = root.width * 0.3; self.opacity = 0; } }
             // Typing starts at once on a fresh search; back from a room, the results stay in view.
             init => { self.x = 0; self.opacity = 1; if root.search-text == "" { input.focus(); } }
             // Back and the search box.
@@ -1598,6 +1626,9 @@ export component PhoneApp inherits Window {
             opacity: 0;
             animate x { duration: 280ms; easing: cubic-bezier(0.2, 0, 0, 1); }
             animate opacity { duration: 180ms; easing: ease-out; }
+            // And back out when closed.
+            property <bool> out: root.closing;
+            changed out => { if self.out { self.x = root.width * 0.3; self.opacity = 0; } }
             init => { self.x = 0; self.opacity = 1; }
             Rectangle {
                 y: root.top-inset;
@@ -1783,6 +1814,9 @@ export component PhoneApp inherits Window {
             opacity: 0;
             animate x { duration: 280ms; easing: cubic-bezier(0.2, 0, 0, 1); }
             animate opacity { duration: 180ms; easing: ease-out; }
+            // And back out when closed.
+            property <bool> out: root.closing;
+            changed out => { if self.out { self.x = root.width * 0.3; self.opacity = 0; } }
             init => { self.x = 0; self.opacity = 1; }
             TouchArea { }
             Rectangle {
@@ -1899,6 +1933,9 @@ export component PhoneApp inherits Window {
             opacity: 0;
             animate x { duration: 280ms; easing: cubic-bezier(0.2, 0, 0, 1); }
             animate opacity { duration: 180ms; easing: ease-out; }
+            // And back out when closed.
+            property <bool> out: root.closing;
+            changed out => { if self.out { self.x = root.width * 0.3; self.opacity = 0; } }
             init => { self.x = 0; self.opacity = 1; }
             TouchArea { }
             Rectangle {
@@ -2003,6 +2040,9 @@ export component PhoneApp inherits Window {
             opacity: 0;
             animate x { duration: 280ms; easing: cubic-bezier(0.2, 0, 0, 1); }
             animate opacity { duration: 180ms; easing: ease-out; }
+            // And back out when closed.
+            property <bool> out: root.closing;
+            changed out => { if self.out { self.x = root.width * 0.3; self.opacity = 0; } }
             init => { self.x = 0; self.opacity = 1; }
             Rectangle {
                 y: root.top-inset;
@@ -2135,13 +2175,17 @@ export component PhoneApp inherits Window {
 
         if root.page == 1: Rectangle {
             opacity: 0;
-            init => { self.opacity = 1; }
+            transform-scale: 0.96;
+            init => { self.opacity = 1; self.transform-scale = 1; }
             animate opacity { duration: 200ms; easing: ease-out; }
+            animate transform-scale { duration: 260ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+            property <bool> out: root.closing;
+            changed out => { if self.out { self.opacity = 0; self.transform-scale = 0.96; } }
             // Black behind the status bar and the video in portrait.
             Rectangle {
                 y: 0;
                 height: root.wide ? parent.height : root.top-inset + parent.width * 9 / 16;
-                background: root.playing ? transparent : Theme.player-bg;
+                background: root.playing && !root.closing ? transparent : Theme.player-bg;
             }
             if !root.wide: Rectangle {
                 y: root.top-inset + parent.width * 9 / 16;
@@ -2208,7 +2252,9 @@ export component PhoneApp inherits Window {
                     opacity: root.dm-opacity / 100;
                     for d in root.danmaku: Text {
                         x: parent.width - (root.now-ms - d.start) * (parent.width + 300px) / root.dm-duration;
-                        y: (root.wide && root.chrome-shown ? 66px : 8px) + mod(d.lane, root.lanes) * root.dm-size * 1.45;
+                        y: (root.wide && root.chrome-shown ? 66px : 8px) + d.lane * root.dm-size * 1.45;
+                        // Past the area after it shrank: gone, rather than over another lane.
+                        visible: d.lane < root.lanes;
                         text: d.text;
                         color: d.color;
                         font-size: root.dm-size;
@@ -2253,7 +2299,7 @@ export component PhoneApp inherits Window {
                         y: 0;
                         height: 52px;
                         background: @linear-gradient(180deg, #000000A0 0%, #00000000 100%);
-                        IconTap { x: 4px; d: Icons.back; ink: Theme.player-text; clicked => { root.leave-room(); } }
+                        IconTap { x: 4px; d: Icons.back; ink: Theme.player-text; clicked => { root.close-page(1); } }
                     }
                     Rectangle {
                         y: parent.height - self.height;
