@@ -3550,7 +3550,14 @@ fn main() -> anyhow::Result<()> {
     ui.set_muted(settings.muted || test_mute);
     player::set_volume(settings.volume, settings.muted || test_mute);
 
-    let sites = live_core::all_sites();
+    #[allow(unused_mut)]
+    let mut sites = live_core::all_sites();
+    // Debug aid: SIMPLELIVE_DEMO=<folder of pictures> shows made-up rooms and
+    // chat on every platform tab, for screenshots without real people in them.
+    #[cfg(debug_assertions)]
+    if let Ok(dir) = std::env::var("SIMPLELIVE_DEMO") {
+        sites = live_core::sites::demo::sites(&dir);
+    }
     ui.set_greeting(greeting().into());
 
     let follows_model: Rc<VecModel<AnchorItem>> = Rc::new(VecModel::default());

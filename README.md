@@ -32,7 +32,7 @@
   </tr>
 </table>
 
-<sub>截图中的直播画面、封面、主播头像和用户昵称来自第三方，已打码处理。</sub>
+<sub>截图使用调试版的演示模式：直播间、主播、观众和弹幕都是虚构的，不涉及真实的主播和用户。画面取自 Blender 基金会的开源动画电影 <a href="https://durian.blender.org">Sintel</a>（© copyright Blender Foundation | durian.blender.org），按 <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a> 使用，截图时有裁剪。</sub>
 
 > [!IMPORTANT]
 > NeatLive 是**非官方的第三方客户端**，与各直播平台没有任何关系，也不是原版 Simple Live 的官方版本。它只播放平台公开提供的直播，**不能下载或录制直播**，**不绕过付费、会员或地区限制**。使用时请遵守各平台的服务条款。详见[声明](#声明)。
@@ -154,6 +154,8 @@ powershell -ExecutionPolicy Bypass -File tools\build-release.ps1
 
 生成的程序在 `target\release\NeatLive.exe`，是单个文件：`libmpv-2.dll` 压缩后打包在 exe 里，运行时释放出来，核对 SHA-256 无误后才加载。调试版（`cargo build -p neat-live`）直接用 `third_party/mpv` 里的 DLL。
 
+演示模式（只在调试版里有）：设置环境变量 `SIMPLELIVE_DEMO` 为一个放有 `cover1.jpg`…`cover9.jpg`、`avatar1.png`…`avatar9.png` 的文件夹，各平台标签下显示的就都是虚构的直播间、主播和弹幕，视频默认播放开源电影 Sintel。README 里的截图就是这样拍的。
+
 打包发布：`tools\package-release.ps1` 要求代码已全部提交，构建后在 `dist\` 生成 exe、带许可证的 zip、`SHA256SUMS.txt` 和发布说明。
 
 测试：
@@ -209,6 +211,8 @@ NeatLive 由 [xiaoyaocz/dart_simple_live](https://github.com/xiaoyaocz/dart_simp
 - [5ime/Tiktok_Signature](https://github.com/5ime/Tiktok_Signature)
 - [SlotSun/dart_simple_live](https://github.com/SlotSun/dart_simple_live)（斗鱼 Cookie 续期）
 - [fancerest-png/dart_simple_live](https://github.com/fancerest-png/dart_simple_live)（斗鱼扫码登录）
+
+README 截图中的画面来自开源动画电影 [Sintel](https://durian.blender.org)（© Blender Foundation，CC BY 3.0）。
 
 用到的主要开源组件：[Slint](https://slint.dev)（在 GPL-3.0 下使用）、[Skia](https://skia.org)、[mpv / libmpv](https://mpv.io)、[FFmpeg](https://ffmpeg.org)、[QuickJS](https://bellard.org/quickjs/)、[wry](https://github.com/tauri-apps/wry)（WebView2）、[tokio](https://tokio.rs)、[reqwest](https://github.com/seanmonstar/reqwest)。完整清单见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 

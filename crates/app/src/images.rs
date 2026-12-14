@@ -24,6 +24,12 @@ pub async fn load(url: &str, max_w: u32) -> Option<Pixels> {
     if let Some(p) = cache().lock().unwrap().get(&key) {
         return Some(p.clone());
     }
+    // Debug aid: local pictures, for the demo data (SIMPLELIVE_DEMO).
+    #[cfg(debug_assertions)]
+    if let Some(path) = url.strip_prefix("file:///") {
+        let bytes = std::fs::read(path).ok()?;
+        return tokio::task::spawn_blocking(move || decode(&bytes, max_w)).await.ok()?;
+    }
     let url = if url.starts_with("//") { format!("https:{url}") } else { url.to_string() };
     let bytes = live_core::http::client().get(&url).send().await.ok()?.bytes().await.ok()?;
     let pixels = tokio::task::spawn_blocking(move || decode(&bytes, max_w)).await.ok()??;

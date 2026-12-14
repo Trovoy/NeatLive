@@ -16,6 +16,14 @@ pub struct DanmakuSession {
     task: JoinHandle<()>,
 }
 
+impl DanmakuSession {
+    /// A session fed by `task`, for sources that are not a WebSocket.
+    #[cfg(debug_assertions)]
+    pub(crate) fn from_task(rx: mpsc::Receiver<DanmakuEvent>, task: JoinHandle<()>) -> Self {
+        DanmakuSession { rx, task }
+    }
+}
+
 impl Drop for DanmakuSession {
     fn drop(&mut self) {
         self.task.abort();

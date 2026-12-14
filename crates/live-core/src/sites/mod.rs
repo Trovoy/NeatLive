@@ -1,4 +1,6 @@
 pub mod bilibili;
+#[cfg(debug_assertions)]
+pub mod demo;
 pub mod douyin;
 mod douyin_sign;
 pub mod douyu;
