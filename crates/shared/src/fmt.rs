@@ -46,6 +46,27 @@ fn trim_zero(s: String) -> String {
     s.strip_suffix(".0").map(str::to_owned).unwrap_or(s)
 }
 
+/// What counts as "the same words" for merging: no spaces or case, and any
+/// run of one character cut to two, so ？？？ and ？？？？？, 666 and 6666,
+/// 哈哈哈 and 哈哈哈哈哈 are one line.
+pub fn merge_key(text: &str) -> String {
+    let mut out = String::new();
+    let (mut last, mut run) = (None, 0);
+    for c in text.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase) {
+        if Some(c) == last {
+            run += 1;
+        } else {
+            last = Some(c);
+            run = 1;
+        }
+        if run <= 2 {
+            out.push(c);
+        }
+    }
+    // Map full- and half-width question and exclamation marks together.
+    out.replace('?', "？").replace('!', "！")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -57,5 +78,15 @@ mod tests {
         assert!(hues.len() >= 4, "only {} colours for {} names", hues.len(), names.len());
         assert!(hues.iter().all(|h| (0..6).contains(h)));
         assert_eq!(name_hue("岚藏"), name_hue("岚藏"));
+    }
+
+    #[test]
+    fn repeats_share_a_key() {
+        assert_eq!(merge_key("？？？"), merge_key("？？？？？"));
+        assert_eq!(merge_key("???"), merge_key("？？？？"));
+        assert_eq!(merge_key("666"), merge_key("6666666"));
+        assert_eq!(merge_key("哈哈哈"), merge_key("哈 哈哈哈哈"));
+        assert_ne!(merge_key("666"), merge_key("66 6 7"));
+        assert_ne!(merge_key("黑豹赢了"), merge_key("黑豹输了"));
     }
 }

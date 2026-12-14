@@ -114,11 +114,12 @@ unsafe fn read_frame(node: &ffi::Node) -> Result<Frame> {
 /// Owns one mpv instance and its thread-bound OpenGL render context.
 pub struct Player {
     client: Arc<Client>,
-    gl: gl_state::GlState,
+    gl: RefCell<gl_state::GlState>,
     offscreen: RefCell<offscreen::Offscreen>,
     /// Size of the frame now in the offscreen buffer (0 until one is drawn).
     drawn: std::cell::Cell<(i32, i32)>,
-    render_ctx: *mut ffi::RenderContext,
+    /// Null while detached from any GL context (see detach_gl).
+    render_ctx: std::cell::Cell<*mut ffi::RenderContext>,
     commands: mpsc::Sender<Command>,
     events: mpsc::Receiver<(u64, Event)>,
     worker: Option<JoinHandle<()>>,
@@ -136,6 +137,26 @@ unsafe extern "C" fn resolve_gl<F: Fn(&CStr) -> *const c_void>(
         .cast_mut()
 }
 
+fn create_render_context<F: Fn(&CStr) -> *const c_void>(client: &Arc<Client>, get_proc_address: &F) -> Result<*mut ffi::RenderContext> {
+    let api = &client.api;
+    let init = ffi::GlInit {
+        get_proc_address: resolve_gl::<F>,
+        ctx: ptr::from_ref(get_proc_address).cast_mut().cast(),
+    };
+    let mut params = [
+        Param::new(ffi::API_TYPE, c"opengl".as_ptr()),
+        Param::new(ffi::GL_INIT, &init),
+        Param::END,
+    ];
+    let mut ctx = ptr::null_mut();
+    api.check(unsafe { (api.mpv_render_context_create)(&mut ctx, client.handle, params.as_mut_ptr()) })
+        .context("Creating mpv OpenGL renderer")?;
+    unsafe {
+        (api.mpv_render_context_set_update_callback)(ctx, Some(redraw), Arc::as_ptr(client).cast_mut().cast());
+    }
+    Ok(ctx)
+}
+
 unsafe extern "C" fn redraw(ctx: *mut c_void) {
     // The Arc allocation stays alive until the callback is disconnected and
     // the renderer freed in Player::drop.
@@ -147,49 +168,62 @@ impl Player {
     /// It must return valid GL entry points or null for missing functions.
     pub fn new<F: Fn(&CStr) -> *const c_void>(get_proc_address: F) -> Result<Self> {
         let client = Arc::new(Client::new()?);
-        let api = &client.api;
-        let init = ffi::GlInit {
-            get_proc_address: resolve_gl::<F>,
-            ctx: ptr::from_ref(&get_proc_address).cast_mut().cast(),
-        };
-        let mut params = [
-            Param::new(ffi::API_TYPE, c"opengl".as_ptr()),
-            Param::new(ffi::GL_INIT, &init),
-            Param::END,
-        ];
-        let mut render_ctx = ptr::null_mut();
-        api.check(unsafe {
-            (api.mpv_render_context_create)(&mut render_ctx, client.handle, params.as_mut_ptr())
-        })
-        .context("Creating mpv OpenGL renderer")?;
+        let render_ctx = create_render_context(&client, &get_proc_address)?;
         let (commands, rx) = mpsc::channel();
         let (tx, events) = mpsc::channel();
         let gl = gl_state::GlState::load(&get_proc_address);
         let offscreen = RefCell::new(offscreen::Offscreen::load(&get_proc_address));
         let mut player = Self {
             client,
-            gl,
+            gl: RefCell::new(gl),
             offscreen,
             drawn: std::cell::Cell::new((0, 0)),
-            render_ctx,
+            render_ctx: std::cell::Cell::new(render_ctx),
             commands,
             events,
             worker: None,
         };
         let client = player.client.clone();
-        unsafe {
-            (client.api.mpv_render_context_set_update_callback)(
-                render_ctx,
-                Some(redraw),
-                Arc::as_ptr(&client).cast_mut().cast(),
-            );
-        }
         player.worker = Some(
             thread::Builder::new()
                 .name("mpv-events".into())
                 .spawn(move || client.run(rx, tx))?,
         );
         Ok(player)
+    }
+
+    /// Let go of the current GL context, which is about to be destroyed
+    /// (an Android app leaving the screen). mpv keeps running: audio goes
+    /// on and video is switched off until attach_gl.
+    pub fn detach_gl(&self) {
+        let ctx = self.render_ctx.replace(ptr::null_mut());
+        if ctx.is_null() {
+            return;
+        }
+        self.offscreen.borrow_mut().free();
+        self.drawn.set((0, 0));
+        unsafe {
+            (self.client.api.mpv_render_context_set_update_callback)(ctx, None, ptr::null_mut());
+            (self.client.api.mpv_render_context_free)(ctx);
+        }
+    }
+
+    /// Draw with a new GL context (current on this thread) after detach_gl.
+    /// mpv switched video off when it lost the old one: set `vid` back or
+    /// load the stream again to see it.
+    pub fn attach_gl<F: Fn(&CStr) -> *const c_void>(&self, get_proc_address: F) -> Result<()> {
+        if !self.render_ctx.get().is_null() {
+            return Ok(());
+        }
+        let ctx = create_render_context(&self.client, &get_proc_address)?;
+        *self.gl.borrow_mut() = gl_state::GlState::load(&get_proc_address);
+        *self.offscreen.borrow_mut() = offscreen::Offscreen::load(&get_proc_address);
+        self.render_ctx.set(ctx);
+        Ok(())
+    }
+
+    pub fn attached(&self) -> bool {
+        !self.render_ctx.get().is_null()
     }
 
     /// Invoked from arbitrary threads for frames and events. Only schedule work
@@ -209,14 +243,15 @@ impl Player {
     /// Draw even when paused or when only the Slint overlay has changed.
     /// FBO 0 is flipped vertically. A nonzero FBO uses texture orientation.
     pub fn render(&self, fbo: i32, width: i32, height: i32) -> Result<()> {
-        if width <= 0 || height <= 0 {
+        if width <= 0 || height <= 0 || !self.attached() {
             return Ok(());
         }
-        let saved = self.gl.save();
-        self.gl.reset();
-        unsafe { (self.client.api.mpv_render_context_update)(self.render_ctx) };
+        let gl = self.gl.borrow();
+        let saved = gl.save();
+        gl.reset();
+        unsafe { (self.client.api.mpv_render_context_update)(self.render_ctx.get()) };
         let result = self.render_raw(fbo, width, height, fbo == 0);
-        self.gl.restore(&saved);
+        gl.restore(&saved);
         result
     }
 
@@ -234,16 +269,17 @@ impl Player {
     /// most of a frame's time.
     pub fn render_scaled(&self, x: i32, y: i32, width: i32, height: i32, render: (i32, i32), window_height: i32) -> Result<()> {
         let (rw, rh) = render;
-        if width <= 0 || height <= 0 || rw <= 0 || rh <= 0 {
+        if width <= 0 || height <= 0 || rw <= 0 || rh <= 0 || !self.attached() {
             return Ok(());
         }
-        let saved = self.gl.save();
-        self.gl.reset();
+        let gl = self.gl.borrow();
+        let saved = gl.save();
+        gl.reset();
         let mut off = self.offscreen.borrow_mut();
         // The window may redraw far more often than the video changes (a
         // 240 Hz screen with scrolling danmaku over 30 fps video): unless mpv
         // has a new frame, or the size changed, copy the last one again.
-        let fresh = unsafe { (self.client.api.mpv_render_context_update)(self.render_ctx) } & ffi::UPDATE_FRAME != 0;
+        let fresh = unsafe { (self.client.api.mpv_render_context_update)(self.render_ctx.get()) } & ffi::UPDATE_FRAME != 0;
         let redraw = fresh || self.drawn.get() != (rw, rh);
         let result = match off.prepare(rw, rh) {
             // Rendered upright, as for the window, so the copy needs no flip.
@@ -254,7 +290,7 @@ impl Player {
             }),
             None => Err(anyhow::anyhow!("OpenGL framebuffer objects unavailable")),
         };
-        self.gl.restore(&saved);
+        gl.restore(&saved);
         result
     }
 
@@ -275,7 +311,7 @@ impl Player {
         let api = &self.client.api;
         unsafe {
             api.check((api.mpv_render_context_render)(
-                self.render_ctx,
+                self.render_ctx.get(),
                 params.as_mut_ptr(),
             ))
         }
@@ -284,7 +320,9 @@ impl Player {
     /// Optional timing feedback for hosts that can signal every buffer swap.
     /// Call with the same GL context current.
     pub fn report_swap(&self) {
-        unsafe { (self.client.api.mpv_render_context_report_swap)(self.render_ctx) }
+        if self.attached() {
+            unsafe { (self.client.api.mpv_render_context_report_swap)(self.render_ctx.get()) }
+        }
     }
 
     /// Replace the current stream. Headers apply only to this load. Its
@@ -363,15 +401,7 @@ impl Drop for Player {
     fn drop(&mut self) {
         let _ = self.send(Command::Shutdown);
         // Free GL before waiting on a worker that might be inside mpv_command.
-        self.offscreen.borrow_mut().free();
-        unsafe {
-            (self.client.api.mpv_render_context_set_update_callback)(
-                self.render_ctx,
-                None,
-                ptr::null_mut(),
-            );
-            (self.client.api.mpv_render_context_free)(self.render_ctx);
-        }
+        self.detach_gl();
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }

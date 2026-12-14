@@ -94,6 +94,8 @@ pub struct Settings {
     /// 0 highest, 1 middle, 2 lowest.
     pub quality_pref: i32,
     pub hwdec: bool,
+    /// Phone: leaving the app while watching shrinks the video into a small window.
+    pub pip: bool,
     /// 0 fit, 1 stretch, 2 fill.
     pub aspect: i32,
     pub dm_stroke: bool,
@@ -164,6 +166,7 @@ impl Default for Settings {
             muted: false,
             quality_pref: 0,
             hwdec: true,
+            pip: true,
             aspect: 0,
             dm_stroke: true,
             shield_on: true,

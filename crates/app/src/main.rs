@@ -12,7 +12,7 @@ mod traymenu;
 mod winsys;
 
 use neat_shared::clock::local_time;
-use neat_shared::fmt::{format_online, name_hue, short_name, tint_for};
+use neat_shared::fmt::{format_online, merge_key, name_hue, short_name, tint_for};
 use neat_shared::shield::Shield;
 use neat_shared::lines::preferred_quality;
 use neat_shared::{images, lines, store, sync};
@@ -2672,27 +2672,6 @@ impl App {
     }
 }
 
-/// What counts as "the same words" for merging: no spaces or case, and any
-/// run of one character cut to two, so ？？？ and ？？？？？, 666 and 6666,
-/// 哈哈哈 and 哈哈哈哈哈 are one line.
-fn merge_key(text: &str) -> String {
-    let mut out = String::new();
-    let (mut last, mut run) = (None, 0);
-    for c in text.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase) {
-        if Some(c) == last {
-            run += 1;
-        } else {
-            last = Some(c);
-            run = 1;
-        }
-        if run <= 2 {
-            out.push(c);
-        }
-    }
-    // Map full- and half-width question and exclamation marks together.
-    out.replace('?', "？").replace('!', "！")
-}
-
 fn muted(ui: &AppWindow) -> Color {
     ui.global::<Theme>().get_muted()
 }
@@ -4560,21 +4539,6 @@ fn room_id_from_input(s: &str) -> Option<(Option<&'static str>, String)> {
     let last = path.rsplit('/').next()?;
     let ok = !last.is_empty() && last.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
     ok.then(|| (site, last.to_string()))
-}
-
-#[cfg(test)]
-mod merge_tests {
-    use super::merge_key;
-
-    #[test]
-    fn repeats_share_a_key() {
-        assert_eq!(merge_key("？？？"), merge_key("？？？？？"));
-        assert_eq!(merge_key("???"), merge_key("？？？？"));
-        assert_eq!(merge_key("666"), merge_key("6666666"));
-        assert_eq!(merge_key("哈哈哈"), merge_key("哈 哈哈哈哈"));
-        assert_ne!(merge_key("666"), merge_key("66 6 7"));
-        assert_ne!(merge_key("黑豹赢了"), merge_key("黑豹输了"));
-    }
 }
 
 #[cfg(test)]

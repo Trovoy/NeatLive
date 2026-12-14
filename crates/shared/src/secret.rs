@@ -1,13 +1,17 @@
 //! Account cookies, the WebDAV password and TV source addresses are kept
 //! encrypted in data.json
 //! with Windows' per-user protection (DPAPI): another Windows account, or
-//! the file copied to another computer, can't read them. Other platforms
-//! have no protection here yet, so they keep no secrets.
+//! the file copied to another computer, can't read them. Elsewhere the app
+//! hands in its own protection with set_backend (Android: a key kept in the
+//! phone's Keystore); without one nothing secret is saved.
 //!
 //! On disk a protected value is "dpapi:" plus hex. Plain values from files
 //! saved before this are still read, and are protected on the next save.
 
+#[cfg(windows)]
 const PREFIX: &str = "dpapi:";
+#[cfg(not(windows))]
+const PREFIX: &str = "ks:";
 
 #[cfg(windows)]
 #[repr(C)]
@@ -51,11 +55,22 @@ fn run(input: &[u8], protect: bool) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-/// No system protection wired up here yet (Android will use its Keystore):
-/// nothing can be encrypted, so secrets are not saved at all.
+/// Encrypts (true) or decrypts (false) bytes; None when it can't.
+pub type Backend = fn(&[u8], bool) -> Option<Vec<u8>>;
+
 #[cfg(not(windows))]
-fn run(_input: &[u8], _protect: bool) -> Option<Vec<u8>> {
-    None
+static BACKEND: std::sync::OnceLock<Backend> = std::sync::OnceLock::new();
+
+/// The platform's protection, set once at startup. Until then (or without
+/// one) nothing can be encrypted, so secrets are not saved at all.
+#[cfg(not(windows))]
+pub fn set_backend(f: Backend) {
+    let _ = BACKEND.set(f);
+}
+
+#[cfg(not(windows))]
+fn run(input: &[u8], protect: bool) -> Option<Vec<u8>> {
+    BACKEND.get().and_then(|f| f(input, protect))
 }
 
 /// The on-disk form of a secret, or None if Windows could not encrypt it.
