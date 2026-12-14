@@ -148,6 +148,14 @@ fn android_main(android: slint::android::AndroidApp) {
     std::panic::set_hook(Box::new(|info| log::error!("panic: {info}")));
     hand_vm_to_ffmpeg(&android);
     let cjk = use_system_cjk_font();
+    if let Some(dir) = android.internal_data_path() {
+        match system_ca_bundle(&dir) {
+            Some(path) => {
+                let _ = CA_FILE.set(path);
+            }
+            None => log::error!("no system CA certificates found; HTTPS streams will fail"),
+        }
+    }
     slint::android::init(android.clone()).unwrap();
 
     let ui = PhoneApp::new().unwrap();
@@ -1219,6 +1227,47 @@ fn set_orientation(app: &slint::android::AndroidApp, o: i32) {
     }
 }
 
+/// The phone's trusted CA certificates as one PEM file, for mpv's HTTPS.
+static CA_FILE: OnceLock<String> = OnceLock::new();
+
+/// mpv checks HTTPS certificates, but its TLS library (mbedtls) only reads
+/// one bundle file and Android keeps its CAs one file each. Gather the
+/// system's into files/cacert.pem (rewritten each start, so it follows
+/// system updates) and return its path.
+fn system_ca_bundle(dir: &std::path::Path) -> Option<String> {
+    const BEGIN: &str = "-----BEGIN CERTIFICATE-----";
+    const END: &str = "-----END CERTIFICATE-----";
+    // Android 14+ updates its CAs through this module; older versions keep them in /system.
+    for src in ["/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts"] {
+        let Ok(entries) = std::fs::read_dir(src) else { continue };
+        let mut pem = String::new();
+        let mut count = 0;
+        for e in entries.flatten() {
+            let Ok(text) = std::fs::read_to_string(e.path()) else { continue };
+            // Each file holds the PEM block, then a readable dump of it: keep the block.
+            let mut rest = text.as_str();
+            while let Some(b) = rest.find(BEGIN) {
+                let Some(len) = rest[b..].find(END) else { break };
+                pem.push_str(&rest[b..b + len + END.len()]);
+                pem.push('\n');
+                count += 1;
+                rest = &rest[b + len + END.len()..];
+            }
+        }
+        if count == 0 {
+            continue;
+        }
+        let path = dir.join("cacert.pem");
+        if let Err(e) = std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&path, pem)) {
+            log::error!("writing CA bundle: {e}");
+            return None;
+        }
+        log::info!("{count} CA certificates from {src}");
+        return path.to_str().map(str::to_owned);
+    }
+    None
+}
+
 /// Some phones' default fallback for Chinese is a font without simplified
 /// characters (鱼, 区, 页 come out as boxes). Make the system's Simplified
 /// Chinese font Slint's default and return its family name.
@@ -1267,6 +1316,11 @@ fn install_renderer(ui: &PhoneApp, app: Rc<App>) {
                     };
                     match Player::new(get_proc_address) {
                         Ok(p) => {
+                            if let Some(ca) = CA_FILE.get() {
+                                if let Err(e) = p.set_property(c"tls-ca-file", ca) {
+                                    log::error!("tls-ca-file: {e:#}");
+                                }
+                            }
                             let w = weak.clone();
                             p.set_redraw_callback(move || {
                                 let _ = w.upgrade_in_event_loop(|ui| {
