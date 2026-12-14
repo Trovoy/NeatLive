@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/live-core", "crates/app", "crates/mpv-player"]
+members = ["crates/live-core", "crates/app", "crates/mpv-player", "crates/android-poc"]
 
 [workspace.package]
 version = "0.1.1"
@@ -30,3 +30,5 @@ opt-level = 2
 # draw_glyph_run): glyphs are hinted and snapped to pixels.
 [patch.crates-io]
 i-slint-renderer-skia = { path = "vendor/i-slint-renderer-skia" }
+# Uses the Linux bindings on Android (see vendor/rquickjs-sys/build.rs).
+rquickjs-sys = { path = "vendor/rquickjs-sys" }

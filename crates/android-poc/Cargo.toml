@@ -1,0 +1,48 @@
+[package]
+name = "neat-live-android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "NeatLive for Android phones"
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[target.'cfg(target_os = "android")'.dependencies]
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-android-activity-06", "renderer-skia"] }
+live-core = { path = "../live-core", default-features = false, features = ["rustls"] }
+mpv-player = { path = "../mpv-player" }
+tokio = { workspace = true }
+libloading = "0.9"
+android_logger = "0.15"
+log = "0.4"
+anyhow = { workspace = true }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+jni = "0.21"
+
+[build-dependencies]
+slint-build = "1"
+
+[package.metadata.android]
+package = "io.github.trovoy.neatlive.poc"
+apk_name = "NeatLivePoC"
+# Per-ABI folders (x86_64/, arm64-v8a/) holding libmpv.so from
+# tools/build-libmpv-android.sh.
+runtime_libs = "../../third_party/mpv-android"
+build_targets = ["x86_64-linux-android", "aarch64-linux-android"]
+
+[package.metadata.android.sdk]
+min_sdk_version = 26
+target_sdk_version = 35
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.INTERNET"
+
+[package.metadata.android.application]
+label = "NeatLive"
+
+[package.metadata.android.application.activity]
+orientation = "portrait"
+config_changes = "orientation|screenSize|screenLayout|keyboardHidden"

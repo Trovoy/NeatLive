@@ -8,3 +8,5 @@ node_modules/
 *.local.md
 # Release packages made by tools/package-release.ps1
 /dist/
+# Android libmpv.so builds (tools/build-libmpv-android.sh)
+third_party/mpv-android/

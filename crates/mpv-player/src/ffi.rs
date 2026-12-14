@@ -146,6 +146,11 @@ macro_rules! api {
 
         impl Api {
             pub fn load() -> Result<Self> {
+                // Android installs the app's native libraries where the
+                // system loader finds them by name.
+                #[cfg(target_os = "android")]
+                let path = std::path::PathBuf::from("libmpv.so");
+                #[cfg(not(target_os = "android"))]
                 let path = match LIBRARY.get() {
                     Some(p) => p.clone(),
                     None => runtime_file("libmpv-2.dll")?,
@@ -176,6 +181,7 @@ api! {
     mpv_command(*mut Handle, *const *const c_char) -> i32;
     mpv_command_node(*mut Handle, *mut Node, *mut Node) -> i32;
     mpv_free_node_contents(*mut Node);
+    mpv_free(*mut c_void);
     mpv_set_property_string(*mut Handle, *const c_char, *const c_char) -> i32;
     mpv_get_property(*mut Handle, *const c_char, i32, *mut c_void) -> i32;
     mpv_observe_property(*mut Handle, u64, *const c_char, i32) -> i32;

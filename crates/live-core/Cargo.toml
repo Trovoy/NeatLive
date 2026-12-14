@@ -11,8 +11,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 async-trait = "0.1"
 thiserror = "2"
-reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls", "gzip", "brotli", "deflate"] }
-tokio-tungstenite = { version = "0.26", features = ["native-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "gzip", "brotli", "deflate"] }
+tokio-tungstenite = "0.26"
 futures-util = "0.3"
 regex = "1"
 md-5 = "0.10"
@@ -26,6 +26,13 @@ brotli = "9"
 rquickjs = "0.9"
 html-escape = "0.2"
 hex = "0.4"
+
+[features]
+# Windows uses the system's TLS (schannel). Android has no system TLS that Rust
+# can call, so it uses rustls with Mozilla's root certificates instead.
+default = ["native-tls"]
+native-tls = ["reqwest/native-tls", "tokio-tungstenite/native-tls"]
+rustls = ["reqwest/rustls-tls-webpki-roots", "tokio-tungstenite/rustls-tls-webpki-roots"]
 
 [build-dependencies]
 brotli = "9"

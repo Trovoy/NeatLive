@@ -325,6 +325,22 @@ impl Player {
         self.send(Command::Set(name, CString::new(value)?))
     }
 
+    /// A property's current value as text, such as `hwdec-current`.
+    pub fn get_string(&self, name: &CStr) -> Option<String> {
+        let api = &self.client.api;
+        let mut value: *mut c_char = ptr::null_mut();
+        let code = unsafe {
+            (api.mpv_get_property)(self.client.handle, name.as_ptr(), ffi::FORMAT_STRING, ptr::from_mut(&mut value).cast())
+        };
+        if code < 0 || value.is_null() {
+            return None;
+        }
+        // SAFETY: on success mpv returned a NUL-terminated string we must free.
+        let text = unsafe { CStr::from_ptr(value) }.to_string_lossy().into_owned();
+        unsafe { (api.mpv_free)(value.cast()) };
+        Some(text)
+    }
+
     pub fn snapshotter(&self) -> Snapshotter {
         Snapshotter(self.client.clone())
     }

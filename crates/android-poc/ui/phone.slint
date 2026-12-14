@@ -1,0 +1,767 @@
+// NeatLive on a phone: home, the room in portrait, and the room in landscape
+// fullscreen. Built from the desktop's theme and components, so both apps
+// share one look; the layouts follow the approved phone mockups.
+import { Theme, Icons } from "../../app/ui/theme.slint";
+import { Icon, LitSurface, UnderlineTab, PopoverSurface } from "../../app/ui/components.slint";
+
+export { Theme }
+
+export struct Card {
+    title: string,
+    user-name: string,
+    area: string,
+    online: string,
+    cover: image,
+    has-cover: bool,
+    avatar: image,
+    has-avatar: bool,
+    initial: string,
+    tint: color,
+}
+
+export struct Dm { text: string, color: color, lane: int, start: int }
+export struct Line { user: string, text: string, hue: int, system: bool }
+
+// Chat name colours, as on the desktop.
+global Hues {
+    out property <[color]> names: [#93BDEE, #D8A1BF, #94CDBC, #D8B177, #ACACF3, #9EB8CE];
+}
+
+// CJK text sits a little low in its line box; this lifts it to look centred.
+component Label inherits Rectangle {
+    in property <string> text;
+    in property <length> font-size: 14px;
+    in property <int> font-weight: Theme.w-normal;
+    in property <color> ink: Theme.text;
+    width: t.preferred-width;
+    t := Text {
+        y: (root.height - self.height) / 2 - root.font-size * 0.06;
+        text: root.text;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        color: root.ink;
+        vertical-alignment: center;
+    }
+}
+
+// A 44×44 touch target holding one icon.
+component IconTap inherits Rectangle {
+    in property <string> d;
+    in property <length> size: 22px;
+    in property <color> ink: Theme.lite;
+    in property <length> weight: 1.8px;
+    callback clicked;
+    width: 44px;
+    height: 44px;
+    Icon { d: root.d; size: root.size; weight: root.weight; color: root.ink; }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+// Picture with a letter shown until it loads (covers and avatars).
+component Avatar inherits Rectangle {
+    in property <length> size: 28px;
+    in property <image> source;
+    in property <bool> has-source;
+    in property <string> initial;
+    in property <color> tint;
+    width: root.size;
+    height: root.size;
+    border-radius: root.size / 2;
+    clip: true;
+    background: root.tint;
+    Text { text: root.initial; font-size: root.size * 0.45; font-weight: Theme.w-strong; color: #2A2622; }
+    if root.has-source: Image { width: parent.width; height: parent.height; source: root.source; image-fit: cover; }
+    Rectangle { border-radius: root.size / 2; border-width: 1px; border-color: #FFFFFF1A; }
+}
+
+component PhoneCard inherits Rectangle {
+    in property <Card> card;
+    callback clicked;
+    height: cov.height + 8px + 34px;
+    TouchArea { clicked => { root.clicked(); } }
+    cov := Rectangle {
+        y: 0;
+        height: root.width * 9 / 16;
+        border-radius: 10px;
+        clip: true;
+        background: Theme.panel;
+        if root.card.has-cover: Image { width: parent.width; height: parent.height; source: root.card.cover; image-fit: cover; }
+        Rectangle { background: @linear-gradient(0deg, #040509AB 0%, #04050900 38%); }
+        if root.card.area != "": Text {
+            x: 7px;
+            y: parent.height - 5px - self.height;
+            text: root.card.area;
+            font-size: 11px;
+            color: #FFFFFF;
+            overflow: elide;
+            width: min(self.preferred-width, parent.width * 0.55);
+        }
+        if root.card.online != "": HorizontalLayout {
+            x: parent.width - 6px - self.preferred-width;
+            y: parent.height - 5px - self.height;
+            height: 16px;
+            spacing: 3px;
+            VerticalLayout { alignment: center; Icon { d: Icons.fire; size: 12px; weight: 1.9px; color: #FFFFFF; } }
+            Text { text: root.card.online; font-size: 11px; color: #FFFFFF; vertical-alignment: center; }
+        }
+        Rectangle { border-radius: parent.border-radius; border-width: 1px; border-color: #FFFFFF12; }
+    }
+    HorizontalLayout {
+        y: cov.height + 8px;
+        height: 34px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Avatar { size: 28px; source: root.card.avatar; has-source: root.card.has-avatar; initial: root.card.initial; tint: root.card.tint; }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text { text: root.card.title; font-size: 13px; font-weight: Theme.w-strong; color: Theme.text; overflow: elide; }
+            Text { text: root.card.user-name; font-size: 11px; color: Theme.muted; overflow: elide; }
+        }
+    }
+}
+
+component NavTab inherits Rectangle {
+    in property <string> label;
+    in property <string> d;
+    in property <bool> selected;
+    callback clicked;
+    height: 46px;
+    border-radius: 8px;
+    background: root.selected ? Theme.accent-soft : transparent;
+    animate background { duration: 160ms; }
+    VerticalLayout {
+        alignment: center;
+        spacing: 2px;
+        HorizontalLayout { alignment: center; Icon { d: root.d; size: 21px; color: root.selected ? Theme.accent : Theme.muted; } }
+        Text {
+            text: root.label;
+            font-size: 11px;
+            font-weight: root.selected ? Theme.w-strong : Theme.w-normal;
+            color: root.selected ? Theme.accent : Theme.muted;
+            horizontal-alignment: center;
+        }
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+// Text button with an optional icon; `lift` keeps CJK optically centred.
+component TextButton inherits Rectangle {
+    in property <string> text;
+    in property <string> d;
+    in property <color> ink: Theme.lite;
+    in property <length> font-size: 13px;
+    in property <length> icon-size: 17px;
+    callback clicked;
+    height: 44px;
+    width: row.preferred-width + 16px;
+    row := HorizontalLayout {
+        x: 8px;
+        spacing: 6px;
+        if root.d != "": VerticalLayout { alignment: center; Icon { d: root.d; size: root.icon-size; color: root.ink; } }
+        Label { text: root.text; font-size: root.font-size; ink: root.ink; }
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+// Chip with a chevron: quality and line pickers.
+component Picker inherits Rectangle {
+    in property <string> text;
+    in property <bool> open;
+    in property <bool> filled;
+    callback clicked;
+    height: 40px;
+    width: row.preferred-width + 18px;
+    border-radius: 8px;
+    background: root.open || root.filled ? #FFFFFF14 : transparent;
+    row := HorizontalLayout {
+        x: 10px;
+        spacing: 3px;
+        Label { text: root.text; font-size: 14px; ink: Theme.player-text; }
+        VerticalLayout { alignment: center; Icon { d: root.open ? Icons.chevron-up : Icons.chevron-down; size: 13px; weight: 2px; color: Theme.player-text; } }
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+component DanmakuBadge inherits Rectangle {
+    in property <bool> on;
+    callback clicked;
+    width: 44px;
+    height: 44px;
+    Rectangle {
+        width: 22px;
+        height: 22px;
+        border-radius: 6px;
+        border-width: 1.5px;
+        border-color: root.on ? Theme.accent : #FFFFFF80;
+        Label { text: "弹"; font-size: 12px; font-weight: Theme.w-strong; ink: root.on ? Theme.accent : #FFFFFF80; }
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+component LiveDot inherits HorizontalLayout {
+    in property <length> font-size: 12px;
+    spacing: 6px;
+    VerticalLayout { alignment: center; Rectangle { width: 6px; height: 6px; border-radius: 3px; background: Theme.live; } }
+    Label { text: "直播中"; font-size: root.font-size; ink: Theme.player-text; }
+}
+
+export component PhoneApp inherits Window {
+    // 0 home, 1 room.
+    in-out property <int> page;
+    in-out property <int> nav;
+    // Home.
+    in property <[string]> sites;
+    in-out property <int> site;
+    in property <[Card]> cards;
+    in property <string> home-status;
+    // Room.
+    in property <string> room-title;
+    in property <string> room-user;
+    in property <string> room-meta;
+    in property <string> room-initial;
+    in property <color> room-tint;
+    in property <image> room-avatar;
+    in property <bool> room-has-avatar;
+    in property <bool> playing;
+    in property <string> status;
+    in property <[Dm]> danmaku;
+    in property <[Line]> chat;
+    in property <[string]> qualities;
+    in-out property <int> quality;
+    in property <int> line-count;
+    in-out property <int> line;
+    in-out property <bool> dm-on: true;
+    in-out property <bool> paused;
+    in-out property <bool> chat-frozen;
+    in-out property <int> room-tab;
+    in property <string> room-intro;
+    in property <string> toast;
+    // Set from Rust: the window is wider than tall.
+    property <bool> wide: root.width > root.height;
+    in-out property <bool> chrome-shown: true;
+    // 0 none, 1 quality, 2 line.
+    in-out property <int> menu;
+    out property <int> now-ms: floor(animation-tick() / 1ms);
+    // Where mpv draws, in window coordinates.
+    out property <length> video-x: 0px;
+    out property <length> video-y: root.page != 1 || root.wide ? 0px : root.top-inset;
+    out property <length> video-w: root.page == 1 ? root.width : 0px;
+    out property <length> video-h: root.page != 1 ? 0px : root.wide ? root.height : root.width * 9 / 16;
+    out property <length> dm-size: root.wide ? 20px : 15px;
+    out property <int> lanes: max(1, floor((root.video-h * (root.wide ? 0.5 : 0.7) - 8px) / (root.dm-size * 1.45)));
+    property <length> top-inset: root.safe-area-insets.top;
+    property <length> bottom-inset: root.safe-area-insets.bottom;
+
+    callback select-site(int);
+    callback refresh();
+    callback load-more();
+    callback open-room(int);
+    callback leave-room();
+    callback toggle-pause();
+    callback reload();
+    callback pick-quality(int);
+    callback pick-line(int);
+    callback set-fullscreen(bool);
+    callback clear-chat();
+    callback soon(string);
+
+    title: "NeatLive";
+    // Transparent in the room while video plays: mpv draws underneath first.
+    background: root.page == 1 && root.playing ? transparent : Theme.bg;
+    default-font-family: Theme.ui-font;
+    default-font-size: 14px;
+
+    public function back() -> bool {
+        if root.menu != 0 { root.menu = 0; return true; }
+        if root.page == 1 && root.wide { root.set-fullscreen(false); return true; }
+        if root.page == 1 { root.leave-room(); return true; }
+        if root.nav != 0 { root.nav = 0; return true; }
+        return false;
+    }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Back && root.back() { return accept; }
+            return reject;
+        }
+
+        // ---------------- Home ----------------
+        if root.page == 0: Rectangle {
+            background: Theme.bg;
+            // Header: title and search.
+            Rectangle {
+                y: root.top-inset;
+                height: 48px;
+                Text {
+                    x: 16px;
+                    text: root.nav == 0 ? "推荐直播" : ["推荐直播", "关注", "分类", "历史", "我的"][root.nav];
+                    font-size: 24px;
+                    font-weight: Theme.w-strong;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+                if root.nav == 0: IconTap {
+                    x: parent.width - self.width - 3px;
+                    d: Icons.search;
+                    clicked => { root.soon("搜索"); }
+                }
+            }
+            if root.nav == 0: homebody := Rectangle {
+                y: root.top-inset + 54px;
+                height: parent.height - self.y;
+                // Platform tabs.
+                Rectangle {
+                    y: 0;
+                    height: 41px;
+                    HorizontalLayout {
+                        x: 16px;
+                        spacing: 22px;
+                        alignment: start;
+                        for s[i] in root.sites: UnderlineTab {
+                            label: s;
+                            selected: i == root.site;
+                            clicked => { if root.site != i { root.site = i; root.select-site(i); } }
+                        }
+                    }
+                    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+                }
+                // Area filter and refresh.
+                Rectangle {
+                    y: 45px;
+                    height: 40px;
+                    TextButton {
+                        x: 6px;
+                        height: 40px;
+                        text: "全部分区";
+                        d: Icons.grid;
+                        icon-size: 16px;
+                        clicked => { root.soon("分区筛选"); }
+                    }
+                    IconTap {
+                        x: parent.width - self.width;
+                        height: 40px;
+                        d: Icons.refresh;
+                        size: 18px;
+                        ink: Theme.muted;
+                        clicked => { root.refresh(); }
+                    }
+                }
+                // Two-column card grid.
+                property <length> cw: (self.width - 32px - 12px) / 2;
+                property <length> ch: self.cw * 9 / 16 + 42px;
+                grid := Flickable {
+                    y: 89px;
+                    height: parent.height - self.y;
+                    content-height: ceil(root.cards.length / 2) * (homebody.ch + 18px) + 110px + root.bottom-inset;
+                    changed content-y => {
+                        if -self.content-y + self.height > self.content-height - 600px { root.load-more(); }
+                    }
+                    for c[i] in root.cards: PhoneCard {
+                        x: 16px + mod(i, 2) * (homebody.cw + 12px);
+                        y: 4px + floor(i / 2) * (homebody.ch + 18px);
+                        width: homebody.cw;
+                        card: c;
+                        clicked => { root.open-room(i); }
+                    }
+                }
+                if root.cards.length == 0: Text {
+                    y: 200px;
+                    height: 40px;
+                    text: root.home-status;
+                    color: Theme.muted;
+                    font-size: 14px;
+                    horizontal-alignment: center;
+                }
+            }
+            if root.nav != 0: Text {
+                text: "这一页还在做";
+                color: Theme.muted;
+                font-size: 14px;
+            }
+            // Cards fade out under the navigation and the gesture bar.
+            Rectangle {
+                y: parent.height - root.bottom-inset - 14px - 62px - 28px;
+                height: parent.height - self.y;
+                background: @linear-gradient(180deg, Theme.bg.transparentize(1) 0%, Theme.bg 38%, Theme.bg 100%);
+            }
+            // Floating bottom navigation.
+            LitSurface {
+                x: 14px;
+                y: parent.height - root.bottom-inset - 14px - self.height;
+                width: parent.width - 28px;
+                height: 62px;
+                radius: 16px;
+                fill: Theme.panel;
+                drop-shadow-blur: 24px;
+                drop-shadow-offset-y: 8px;
+                drop-shadow-color: #00000066;
+                HorizontalLayout {
+                    padding: 8px;
+                    NavTab { label: "首页"; d: Icons.home; selected: root.nav == 0; clicked => { root.nav = 0; } }
+                    NavTab { label: "关注"; d: Icons.heart; selected: root.nav == 1; clicked => { root.nav = 1; } }
+                    NavTab { label: "分类"; d: Icons.grid; selected: root.nav == 2; clicked => { root.nav = 2; } }
+                    NavTab { label: "历史"; d: Icons.clock; selected: root.nav == 3; clicked => { root.nav = 3; } }
+                    NavTab { label: "我的"; d: Icons.user; selected: root.nav == 4; clicked => { root.nav = 4; } }
+                }
+            }
+        }
+
+        // ---------------- Room ----------------
+        if root.page == 1: Rectangle {
+            // Black behind the status bar and the video in portrait.
+            Rectangle {
+                y: 0;
+                height: root.wide ? parent.height : root.top-inset + parent.width * 9 / 16;
+                background: root.playing ? transparent : Theme.player-bg;
+            }
+            if !root.wide: Rectangle {
+                y: root.top-inset + parent.width * 9 / 16;
+                height: parent.height - self.y;
+                background: Theme.bg;
+            }
+            video := Rectangle {
+                x: 0;
+                y: root.wide ? 0px : root.top-inset;
+                width: parent.width;
+                height: root.wide ? parent.height : parent.width * 9 / 16;
+                clip: true;
+                TouchArea {
+                    clicked => {
+                        if root.menu != 0 { root.menu = 0; } else { root.chrome-shown = !root.chrome-shown; }
+                    }
+                }
+                if !root.playing: Text {
+                    text: root.status;
+                    color: #E9E8E4;
+                    font-size: 14px;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                    width: parent.width - 48px;
+                }
+                // Danmaku.
+                if root.dm-on: Rectangle {
+                    for d in root.danmaku: Text {
+                        x: parent.width - (root.now-ms - d.start) * (parent.width + 300px) / 8000;
+                        y: (root.wide && root.chrome-shown ? 66px : 8px) + mod(d.lane, root.lanes) * root.dm-size * 1.45;
+                        text: d.text;
+                        color: d.color;
+                        font-size: root.dm-size;
+                        font-weight: 650;
+                        stroke: #000000B3;
+                        stroke-width: 1.2px;
+                        stroke-style: outside;
+                        wrap: no-wrap;
+                    }
+                }
+                // Portrait overlay: back on top, controls along the bottom.
+                if !root.wide && root.chrome-shown: Rectangle {
+                    Rectangle {
+                        y: 0;
+                        height: 52px;
+                        background: @linear-gradient(180deg, #000000A0 0%, #00000000 100%);
+                        IconTap { x: 4px; d: Icons.back; ink: Theme.player-text; clicked => { root.leave-room(); } }
+                    }
+                    Rectangle {
+                        y: parent.height - self.height;
+                        height: 48px;
+                        background: @linear-gradient(180deg, #00000000 0%, #000000B0 100%);
+                        HorizontalLayout {
+                            padding-left: 6px;
+                            padding-right: 8px;
+                            spacing: 0px;
+                            IconTap { width: 40px; height: 48px; d: root.paused ? Icons.play : Icons.pause; size: 20px; weight: 2px; ink: Theme.player-text; clicked => { root.toggle-pause(); } }
+                            IconTap { width: 40px; height: 48px; d: Icons.replay; size: 19px; ink: Theme.player-text; clicked => { root.reload(); } }
+                            VerticalLayout { alignment: center; padding-left: 4px; LiveDot { } }
+                            Rectangle { horizontal-stretch: 1; }
+                            VerticalLayout { alignment: center; DanmakuBadge { width: 40px; on: root.dm-on; clicked => { root.dm-on = !root.dm-on; } } }
+                            VerticalLayout {
+                                alignment: center;
+                                TextButton {
+                                    text: root.qualities.length > root.quality ? root.qualities[root.quality] : "清晰度";
+                                    ink: Theme.player-text;
+                                    clicked => { root.set-fullscreen(true); root.menu = 1; }
+                                }
+                            }
+                            IconTap { width: 40px; height: 48px; d: Icons.fullscreen; size: 20px; ink: Theme.player-text; clicked => { root.set-fullscreen(true); } }
+                        }
+                    }
+                }
+            }
+            hide-chrome := Timer {
+                interval: 4s;
+                running: root.chrome-shown && root.playing && root.menu == 0;
+                triggered => { root.chrome-shown = false; }
+            }
+
+            // Portrait: room info, tabs, chat.
+            if !root.wide: Rectangle {
+                y: root.video-y + root.video-h;
+                height: parent.height - self.y;
+                HorizontalLayout {
+                    y: 0;
+                    height: 70px;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    spacing: 12px;
+                    VerticalLayout {
+                        alignment: center;
+                        Avatar { size: 44px; source: root.room-avatar; has-source: root.room-has-avatar; initial: root.room-initial; tint: root.room-tint; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        spacing: 1px;
+                        Text { text: root.room-title; font-size: 15px; font-weight: Theme.w-strong; color: Theme.text; overflow: elide; }
+                        Text { text: root.room-user; font-size: 12px; color: Theme.lite; overflow: elide; }
+                        Text { text: root.room-meta; font-size: 11px; color: Theme.muted; overflow: elide; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 36px;
+                            width: follow.preferred-width + 26px;
+                            border-radius: 18px;
+                            background: Theme.accent;
+                            follow := HorizontalLayout {
+                                x: 12px;
+                                spacing: 4px;
+                                VerticalLayout { alignment: center; Icon { d: Icons.plus; size: 15px; weight: 2.4px; color: Theme.on-accent; } }
+                                Label { text: "关注"; font-size: 14px; font-weight: Theme.w-strong; ink: Theme.on-accent; }
+                            }
+                            TouchArea { clicked => { root.soon("关注"); } }
+                        }
+                    }
+                }
+                // Tabs.
+                Rectangle {
+                    y: 70px;
+                    height: 41px;
+                    HorizontalLayout {
+                        x: 16px;
+                        spacing: 24px;
+                        alignment: start;
+                        for t[i] in ["弹幕", "醒目留言", "主播", "关注"]: UnderlineTab {
+                            label: t;
+                            selected: root.room-tab == i;
+                            accent-text: true;
+                            trial: false;
+                            clicked => { root.room-tab = i; }
+                        }
+                    }
+                    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+                }
+                // Chat, newest at the bottom.
+                Rectangle {
+                    y: 111px;
+                    height: parent.height - self.y - 56px - root.bottom-inset;
+                    clip: true;
+                    if root.room-tab == 0: list := VerticalLayout {
+                        x: 16px;
+                        width: parent.width - 32px;
+                        height: self.preferred-height;
+                        y: parent.height - 10px - self.preferred-height;
+                        spacing: 9px;
+                        for m in root.chat: HorizontalLayout {
+                            spacing: 8px;
+                            if !m.system: Text {
+                                text: m.user;
+                                color: Hues.names[m.hue];
+                                font-size: 13px;
+                                vertical-alignment: top;
+                                horizontal-stretch: 0;
+                                max-width: 120px;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: m.text;
+                                color: m.system ? Theme.muted : Theme.text;
+                                font-size: 13px;
+                                font-weight: m.system ? Theme.w-normal : 600;
+                                wrap: word-wrap;
+                                horizontal-stretch: 1;
+                            }
+                        }
+                    }
+                    if root.room-tab == 2: Text {
+                        x: 16px;
+                        y: 12px;
+                        width: parent.width - 32px;
+                        text: root.room-intro == "" ? "主播没有写简介" : root.room-intro;
+                        color: Theme.lite;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                        vertical-alignment: top;
+                    }
+                    if root.room-tab == 1 || root.room-tab == 3: Text {
+                        text: "暂无内容";
+                        color: Theme.muted;
+                        font-size: 13px;
+                    }
+                }
+                // Chat tools.
+                Rectangle {
+                    y: parent.height - root.bottom-inset - 56px;
+                    height: 56px;
+                    Rectangle { y: 0; height: 1px; background: Theme.border; }
+                    HorizontalLayout {
+                        padding-left: 1px;
+                        padding-right: 8px;
+                        padding-bottom: 6px;
+                        spacing: 4px;
+                        IconTap { d: Icons.trash; size: 19px; clicked => { root.clear-chat(); } }
+                        TextButton { text: "屏蔽词"; d: Icons.shield; clicked => { root.soon("屏蔽词"); } }
+                        Rectangle { horizontal-stretch: 1; }
+                        TextButton {
+                            text: root.chat-frozen ? "继续滚动" : "暂停滚动";
+                            d: root.chat-frozen ? Icons.play : Icons.pause;
+                            icon-size: 15px;
+                            ink: root.chat-frozen ? Theme.accent : Theme.lite;
+                            clicked => { root.chat-frozen = !root.chat-frozen; }
+                        }
+                    }
+                }
+            }
+
+            // Landscape: two floating bars over the video.
+            if root.wide && root.chrome-shown: Rectangle {
+                property <length> bar-w: min(660px, self.width - 48px);
+                LitSurface {
+                    x: (parent.width - self.width) / 2;
+                    y: max(12px, root.top-inset);
+                    width: parent.bar-w;
+                    height: 48px;
+                    radius: 16px;
+                    fill: Theme.player-bar;
+                    rim-top: #FFFFFF2A;
+                    rim-bottom: #FFFFFF0C;
+                    HorizontalLayout {
+                        padding-left: 4px;
+                        padding-right: 8px;
+                        spacing: 10px;
+                        IconTap { width: 40px; d: Icons.back; size: 20px; ink: Theme.player-text; clicked => { root.set-fullscreen(false); } }
+                        VerticalLayout { alignment: center; Avatar { size: 30px; source: root.room-avatar; has-source: root.room-has-avatar; initial: root.room-initial; tint: root.room-tint; } }
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            Text { text: root.room-title; font-size: 14px; font-weight: Theme.w-strong; color: Theme.player-text; overflow: elide; }
+                            Text { text: root.room-user + " · " + root.room-meta; font-size: 11px; color: Theme.muted; overflow: elide; }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                height: 32px;
+                                width: lf.width + 24px;
+                                border-radius: 8px;
+                                background: Theme.accent;
+                                lf := Label { text: "关注"; font-size: 13px; font-weight: Theme.w-strong; ink: Theme.on-accent; }
+                                TouchArea { clicked => { root.soon("关注"); } }
+                            }
+                        }
+                    }
+                }
+                bar := LitSurface {
+                    x: (parent.width - self.width) / 2;
+                    y: parent.height - max(14px, root.bottom-inset) - self.height;
+                    width: parent.bar-w;
+                    height: 56px;
+                    radius: 16px;
+                    fill: Theme.player-bar;
+                    rim-top: #FFFFFF2A;
+                    rim-bottom: #FFFFFF0C;
+                    // Three groups: playback left, danmaku centre, picture right.
+                    HorizontalLayout {
+                        x: 8px;
+                        alignment: start;
+                        IconTap { d: root.paused ? Icons.play : Icons.pause; size: 20px; weight: 2px; ink: Theme.player-text; clicked => { root.toggle-pause(); } }
+                        IconTap { d: Icons.replay; size: 19px; ink: Theme.player-text; clicked => { root.reload(); } }
+                        VerticalLayout { alignment: center; padding-left: 6px; LiveDot { font-size: 13px; } }
+                    }
+                    HorizontalLayout {
+                        x: (parent.width - self.preferred-width) / 2;
+                        width: self.preferred-width;
+                        DanmakuBadge { on: root.dm-on; clicked => { root.dm-on = !root.dm-on; } }
+                        IconTap { d: Icons.dm-settings; size: 19px; ink: Theme.player-text; clicked => { root.soon("弹幕设置"); } }
+                    }
+                    right := HorizontalLayout {
+                        x: parent.width - 10px - self.preferred-width;
+                        width: self.preferred-width;
+                        spacing: 2px;
+                        VerticalLayout {
+                            alignment: center;
+                            q := Picker {
+                                text: root.qualities.length > root.quality ? root.qualities[root.quality] : "清晰度";
+                                open: root.menu == 1;
+                                filled: true;
+                                clicked => { root.menu = root.menu == 1 ? 0 : 1; }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            l := Picker {
+                                text: "线路 " + (root.line + 1);
+                                open: root.menu == 2;
+                                clicked => { root.menu = root.menu == 2 ? 0 : 2; }
+                            }
+                        }
+                        IconTap { d: Icons.more; size: 20px; ink: Theme.player-text; clicked => { root.soon("更多"); } }
+                        IconTap { d: Icons.exit-fullscreen; size: 20px; ink: Theme.player-text; clicked => { root.set-fullscreen(false); } }
+                    }
+                }
+                // Menus open upward from their chip.
+                if root.menu != 0: pop := PopoverSurface {
+                    property <int> n: root.menu == 1 ? root.qualities.length : root.line-count;
+                    width: 150px;
+                    height: 12px + self.n * 38px;
+                    radius: 12px;
+                    x: (root.menu == 1 ? q.absolute-position.x + q.width / 2 : l.absolute-position.x + l.width / 2) - self.width / 2;
+                    y: bar.y - 8px - self.height;
+                    VerticalLayout {
+                        padding: 6px;
+                        for i in pop.n: it := Rectangle {
+                            property <bool> on: root.menu == 1 ? i == root.quality : i == root.line;
+                            height: 38px;
+                            border-radius: 6px;
+                            background: self.on ? Theme.hover : transparent;
+                            Label {
+                                x: 10px;
+                                text: root.menu == 1 ? root.qualities[i] : "线路 " + (i + 1);
+                                font-size: 14px;
+                                font-weight: it.on ? 600 : 450;
+                                ink: it.on ? Theme.player-text : Theme.lite;
+                            }
+                            if it.on: Icon {
+                                x: parent.width - 10px - self.width;
+                                d: Icons.check;
+                                size: 15px;
+                                weight: 2.2px;
+                                color: Theme.accent;
+                            }
+                            TouchArea {
+                                clicked => {
+                                    if root.menu == 1 { root.pick-quality(i); } else { root.pick-line(i); }
+                                    root.menu = 0;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Toast.
+        if root.toast != "": Rectangle {
+            y: root.height - root.bottom-inset - 110px;
+            x: (root.width - self.width) / 2;
+            width: tt.width + 32px;
+            height: 38px;
+            border-radius: 19px;
+            background: #26272CF0;
+            tt := Label { text: root.toast; font-size: 13px; ink: Theme.text; }
+        }
+    }
+
+    init => { keys.focus(); }
+}
