@@ -2999,7 +2999,7 @@ checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
 
 [[package]]
 name = "live-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3175,7 +3175,7 @@ dependencies = [
 
 [[package]]
 name = "mpv-player"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "libloading 0.9.1",
@@ -3255,7 +3255,7 @@ dependencies = [
 
 [[package]]
 name = "neat-live"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "brotli",
