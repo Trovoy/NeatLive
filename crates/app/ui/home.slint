@@ -1,6 +1,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme, Icons } from "theme.slint";
-import { Icon, IconButton, TabRow, Chip, Dropdown , SmoothIcon } from "components.slint";
+import { Icon, IconButton, TabRow, Chip, Dropdown , SmoothIcon, PrimaryButton } from "components.slint";
+import { AnchorItem, AnchorRow } from "library.slint";
 import { PageTop } from "chrome.slint";
 import { Prefs } from "prefs.slint";
 
@@ -428,6 +429,44 @@ component CatMenu inherits FilterButton {
     }
 }
 
+// Two-way switch: search for live rooms, or for streamers (live or not).
+component SearchKind inherits Rectangle {
+    in-out property <bool> anchors;
+    callback changed-to(bool);
+    width: seg.preferred-width + 8px;
+    height: 36px;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.panel;
+    seg := HorizontalLayout {
+        padding: 3px;
+        spacing: 2px;
+        for label[i] in ["直播间", "主播"]: Rectangle {
+            property <bool> on: (i == 1) == root.anchors;
+            width: t.preferred-width + 28px;
+            border-radius: 7px;
+            background: on ? Theme.raised : ta.has-hover ? Theme.hover : transparent;
+            animate background { duration: 140ms; }
+            ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    if (!parent.on) {
+                        root.anchors = i == 1;
+                        root.changed-to(i == 1);
+                    }
+                }
+            }
+            t := Text {
+                text: label;
+                font-size: 13px;
+                font-weight: on ? 600 : 400;
+                color: on ? Theme.text : Theme.muted;
+            }
+        }
+    }
+}
+
 export component HomePage inherits Rectangle {
     in property <string> greeting;
     in property <[string]> site-names;
@@ -446,6 +485,15 @@ export component HomePage inherits Rectangle {
     in property <int> cat-group: -1;
     in property <string> cat-sub;
     in property <bool> searching;
+    // Searching for streamers instead of live rooms.
+    in-out property <bool> anchor-mode;
+    in property <[AnchorItem]> anchors;
+    callback anchor-mode-changed(bool);
+    callback open-anchor(AnchorItem);
+    callback follow-anchor(AnchorItem);
+    // The error is that this platform needs a login: offer the way there.
+    in property <bool> error-login;
+    callback go-login();
     callback cat-width(length);
     callback cat-group-opening(int);
     callback cat-sub-picked(int, int);
@@ -509,6 +557,13 @@ export component HomePage inherits Rectangle {
                     selected(i) => { root.site-selected(i); }
                 }
                 Rectangle { horizontal-stretch: 1; }
+                if root.searching: VerticalLayout {
+                    alignment: center;
+                    SearchKind {
+                        anchors <=> root.anchor-mode;
+                        changed-to(a) => { root.anchor-mode-changed(a); }
+                    }
+                }
                 if !root.searching && root.cat-chips.length > 1: VerticalLayout {
                     alignment: center;
                     CatMenu {
@@ -560,14 +615,55 @@ export component HomePage inherits Rectangle {
                         Text { text: root.error; color: Theme.muted; font-size: 13px; horizontal-alignment: center; wrap: word-wrap; }
                         HorizontalLayout {
                             alignment: center;
-                            Chip { label: "重试"; clicked => { root.retry(); } }
+                            if !root.error-login: Chip { label: "重试"; clicked => { root.retry(); } }
+                            if root.error-login: PrimaryButton { label: "去登录"; clicked => { root.go-login(); } }
                         }
                     }
                 }
-                RoomGrid {
+                // A search that found nothing says so instead of leaving the page blank.
+                if root.searching && !root.loading && !root.has-more && root.error == ""
+                    && (root.anchor-mode ? root.anchors.length == 0 : root.rooms.length == 0): Rectangle {
+                    property <bool> ks: root.site-index >= 0 && root.site-index < root.site-names.length && root.site-names[root.site-index] == "快手";
+                    height: 120px;
+                    border-radius: 13px;
+                    background: Theme.panel;
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 12px;
+                        Text {
+                            text: (root.anchor-mode ? "没有找到相关的主播" : "没有找到正在直播的房间")
+                                + (ks ? "。快手不登录时常常搜不到结果，登录后再试" : root.anchor-mode ? "" : "，可以切到“主播”看看没开播的");
+                            color: Theme.muted;
+                            font-size: 13px;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+                        if ks: HorizontalLayout {
+                            alignment: center;
+                            PrimaryButton { label: "去登录"; clicked => { root.go-login(); } }
+                        }
+                    }
+                }
+                if !(root.searching && root.anchor-mode): RoomGrid {
                     avail-now: root.content-w;
                     rooms: root.rooms;
                     open-room(id) => { root.open-room(id); }
+                }
+                // Streamer results: two columns when there is room for them.
+                if root.searching && root.anchor-mode: Rectangle {
+                    property <int> cols: root.content-w > 720px ? 2 : 1;
+                    property <length> gap: 18px;
+                    property <length> cell-w: (root.content-w - (cols - 1) * gap) / cols;
+                    height: ceil(root.anchors.length / cols) * 72px;
+                    for a[i] in root.anchors: AnchorRow {
+                        x: mod(i, cols) * (cell-w + gap);
+                        y: floor(i / cols) * 72px;
+                        width: cell-w;
+                        item: a;
+                        follow-button: true;
+                        clicked => { root.open-anchor(a); }
+                        follow => { root.follow-anchor(a); }
+                    }
                 }
                 if root.loading: Text {
                     text: "加载中…";

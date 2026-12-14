@@ -101,6 +101,8 @@ struct App {
     chat_backlog: RefCell<Vec<ChatMsg>>,
     danmaku: Rc<VecModel<DanmakuItem>>,
     follows: Rc<VecModel<AnchorItem>>,
+    /// Streamer search results (home page, search, “主播”).
+    anchors: Rc<VecModel<AnchorItem>>,
     history: Rc<VecModel<AnchorItem>>,
     feed: RefCell<Feed>,
     page: RefCell<u32>,
@@ -596,6 +598,12 @@ fn to_room_item(r: &LiveRoomItem) -> RoomItem {
     }
 }
 
+/// The error says this platform needs a login (e.g. Douyin search).
+fn needs_login(e: &anyhow::Error) -> bool {
+    let s = format!("{e:#}");
+    s.contains("需要登录") || s.contains("Cookie")
+}
+
 fn anchor_item(site: &str, room_id: &str, user_name: &str, subtitle: &str, live: bool) -> AnchorItem {
     AnchorItem {
         site: site.into(),
@@ -610,6 +618,7 @@ fn anchor_item(site: &str, room_id: &str, user_name: &str, subtitle: &str, live:
         live,
         tag: SharedString::new(),
         picked: false,
+        followed: false,
     }
 }
 
@@ -771,6 +780,8 @@ impl App {
     fn reload_feed(&self, ui: &AppWindow) {
         self.home_gen.bump();
         self.rooms.set_vec(Vec::new());
+        self.anchors.set_vec(Vec::new());
+        ui.set_error_login(false);
         *self.page.borrow_mut() = 0;
         ui.set_has_more(true);
         ui.set_error(SharedString::new());
@@ -830,6 +841,12 @@ impl App {
             Search(String),
             Category(LiveSubCategory),
         }
+        if pane == Pane::Home && ui.get_home_anchor_mode() {
+            if let Feed::Search(k) = &*self.feed.borrow() {
+                self.load_more_anchors(ui, k.clone());
+                return;
+            }
+        }
         let (site, req) = match pane {
             Pane::Home => (
                 self.site(ui),
@@ -871,11 +888,110 @@ impl App {
                     }
                     Err(e) => {
                         set_pane_has_more(ui, pane, false);
+                        if pane == Pane::Home {
+                            ui.set_error_login(needs_login(&e));
+                        }
                         set_pane_error(ui, pane, format!("加载失败：{e}").into());
                     }
                 }
             });
         });
+    }
+
+    /// One more page of streamer results. Live streamers go first.
+    fn load_more_anchors(&self, ui: &AppWindow, keyword: String) {
+        let site = self.site(ui);
+        ui.set_loading(true);
+        let page = *self.page.borrow() + 1;
+        let gen = self.home_gen.current();
+        self.rt.spawn(async move {
+            let res = site.search_anchors(&keyword, page).await;
+            on_ui(move |app, ui| {
+                if app.home_gen.current() != gen {
+                    return;
+                }
+                ui.set_loading(false);
+                match res {
+                    Ok(r) => {
+                        *app.page.borrow_mut() = page;
+                        ui.set_has_more(r.has_more && !r.items.is_empty());
+                        let site_id = site.id();
+                        let mut all: Vec<AnchorItem> = app.anchors.iter().collect();
+                        let store = app.store.borrow();
+                        for a in &r.items {
+                            // Platforms repeat a streamer now and then across pages.
+                            if a.room_id.is_empty() || all.iter().any(|x| x.room_id == a.room_id.as_str()) {
+                                continue;
+                            }
+                            let mut item = anchor_item(site_id, &a.room_id, &a.user_name, &format!("房间号 {}", a.room_id), a.live_status);
+                            item.followed = store.is_following(site_id, &a.room_id);
+                            all.push(item);
+                        }
+                        drop(store);
+                        all.sort_by_key(|a| !a.live);
+                        app.anchors.set_vec(all);
+                        app.load_search_avatars(r.items, gen);
+                    }
+                    Err(e) => {
+                        ui.set_has_more(false);
+                        ui.set_error_login(needs_login(&e));
+                        ui.set_error(format!("加载失败：{e}").into());
+                    }
+                }
+            });
+        });
+    }
+
+    fn load_search_avatars(&self, items: Vec<live_core::LiveAnchorItem>, gen: u64) {
+        for item in items.into_iter().filter(|a| !a.avatar.is_empty()) {
+            let live = self.home_gen.clone();
+            self.rt.spawn(async move {
+                if live.current() != gen {
+                    return;
+                }
+                let Some(px) = images::load(&item.avatar, 96).await else { return };
+                on_ui(move |app, _| {
+                    if app.home_gen.current() != gen {
+                        return;
+                    }
+                    // Rows move when the list is re-sorted: find this one by room.
+                    let row = app.anchors.iter().position(|a| a.room_id == item.room_id.as_str());
+                    if let Some((row, mut a)) = row.and_then(|r| app.anchors.row_data(r).map(|a| (r, a))) {
+                        a.avatar = Image::from_rgba8(px);
+                        a.has_avatar = true;
+                        app.anchors.set_row_data(row, a);
+                    }
+                });
+            });
+        }
+    }
+
+    /// Follow or unfollow a streamer from the search results.
+    fn follow_anchor(&self, ui: &AppWindow, a: AnchorItem) {
+        let f = Follow {
+            site: a.site.to_string(),
+            room_id: a.room_id.to_string(),
+            user_name: a.user_name.to_string(),
+            avatar: String::new(),
+            added_at: store::now_secs(),
+            tag: String::new(),
+        };
+        let now = self.store.borrow_mut().toggle_follow(f);
+        self.refresh_library(ui);
+        self.show_toast(ui, if now { format!("已关注 {}", a.user_name) } else { format!("已取消关注 {}", a.user_name) });
+    }
+
+    /// Mark search results that are (no longer) followed.
+    fn sync_anchor_follows(&self) {
+        let store = self.store.borrow();
+        for i in 0..self.anchors.row_count() {
+            let Some(mut a) = self.anchors.row_data(i) else { continue };
+            let f = store.is_following(&a.site, &a.room_id);
+            if a.followed != f {
+                a.followed = f;
+                self.anchors.set_row_data(i, a);
+            }
+        }
     }
 
     fn load_covers(&self, pane: Pane, start: usize, items: Vec<LiveRoomItem>, gen: u64) {
@@ -1791,6 +1907,9 @@ impl App {
         self.follows.set_vec(follows);
         self.apply_picks();
         self.follow_view.reset();
+        drop(store);
+        self.sync_anchor_follows();
+        let store = self.store.borrow();
         let history: Vec<AnchorItem> = store
             .data
             .history
@@ -3578,6 +3697,7 @@ fn main() -> anyhow::Result<()> {
         room: RefCell::new(None),
         room_target: RefCell::new(None),
         follows: follows_model.clone(),
+        anchors: Rc::new(VecModel::default()),
         history: Rc::new(VecModel::default()),
         store: RefCell::new(store),
         retries: Cell::new(0),
@@ -4002,6 +4122,8 @@ fn main() -> anyhow::Result<()> {
     }
     ui.set_history(ModelRc::from(app.history.clone()));
     ui.set_rooms(ModelRc::from(app.rooms.clone()));
+    ui.set_search_anchors(ModelRc::from(app.anchors.clone()));
+    ui.set_home_anchor_mode(settings.search_anchors);
     ui.set_chat(ModelRc::from(app.chat.clone()));
     ui.set_danmaku(ModelRc::from(app.danmaku.clone()));
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
@@ -4166,7 +4288,10 @@ fn main() -> anyhow::Result<()> {
         ui.on_site_selected(move |i| {
             let Some(ui) = app.ui.upgrade() else { return };
             ui.set_site_index(i);
-            *app.feed.borrow_mut() = Feed::Recommend;
+            // A search carries over to the newly picked platform.
+            if !matches!(&*app.feed.borrow(), Feed::Search(_)) {
+                *app.feed.borrow_mut() = Feed::Recommend;
+            }
             app.reload_feed(&ui);
         });
     }
@@ -4186,6 +4311,21 @@ fn main() -> anyhow::Result<()> {
             } else {
                 *app.feed.borrow_mut() = Feed::Search(k);
                 app.reload_feed(&ui);
+            }
+        });
+    }
+    {
+        let app = app.clone();
+        ui.on_anchor_mode_changed(move |_| {
+            let Some(ui) = app.ui.upgrade() else { return };
+            app.reload_feed(&ui);
+        });
+    }
+    {
+        let app = app.clone();
+        ui.on_follow_anchor(move |a| {
+            if let Some(ui) = app.ui.upgrade() {
+                app.follow_anchor(&ui, a);
             }
         });
     }
@@ -4395,6 +4535,10 @@ fn main() -> anyhow::Result<()> {
             app.show_categories(&ui);
         }
     }
+    // Debug aid: SIMPLELIVE_SEARCH=<keyword> starts with that search.
+    if let Ok(k) = std::env::var("SIMPLELIVE_SEARCH") {
+        ui.invoke_search(k.into());
+    }
     // Debug aid: SIMPLELIVE_MULTI=site:room,site:room opens those rooms together.
     if let Ok(spec) = std::env::var("SIMPLELIVE_MULTI") {
         let rooms = spec
@@ -4423,6 +4567,7 @@ fn main() -> anyhow::Result<()> {
         s.theme_follow = ui.global::<Prefs>().get_theme_follow();
         s.sidebar_collapsed = ui.global::<Prefs>().get_sidebar_collapsed();
         s.close_to_tray = ui.global::<Prefs>().get_close_to_tray();
+        s.search_anchors = ui.get_home_anchor_mode();
         s.accent_index = ui.global::<Prefs>().get_accent_index();
         s.always_on_top = ui.global::<Prefs>().get_always_on_top();
         s.show_avatar = ui.global::<Prefs>().get_show_avatar();

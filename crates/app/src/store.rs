@@ -74,6 +74,8 @@ pub struct Settings {
     pub sidebar_collapsed: bool,
     /// The close button hides to the tray instead of quitting.
     pub close_to_tray: bool,
+    /// Search finds streamers (live or not) rather than live rooms.
+    pub search_anchors: bool,
     /// Which of the accent colours (settings → 外观与窗口).
     pub accent_index: i32,
     pub always_on_top: bool,
@@ -150,6 +152,7 @@ impl Default for Settings {
             multi_gap: 1,
             sidebar_collapsed: false,
             close_to_tray: true,
+            search_anchors: false,
             accent_index: 0,
             always_on_top: false,
             show_avatar: true,

@@ -444,6 +444,11 @@ export component AppWindow inherits Window {
     in property <int> home-cat-group: -1;
     in property <string> home-cat-sub;
     in property <bool> home-searching;
+    in-out property <bool> home-anchor-mode;
+    in property <[AnchorItem]> search-anchors;
+    in property <bool> error-login;
+    callback anchor-mode-changed(bool);
+    callback follow-anchor(AnchorItem);
     callback home-cat-opening(int);
     callback home-cat-picked(int, int);
     callback home-cat-recommend();
@@ -686,6 +691,16 @@ export component AppWindow inherits Window {
                 cat-group: root.home-cat-group;
                 cat-sub: root.home-cat-sub;
                 searching: root.home-searching;
+                anchor-mode <=> root.home-anchor-mode;
+                anchors: root.search-anchors;
+                error-login: root.error-login;
+                anchor-mode-changed(a) => { root.anchor-mode-changed(a); }
+                open-anchor(a) => { root.open-anchor(a.site, a.room-id); }
+                follow-anchor(a) => { root.follow-anchor(a); }
+                go-login => {
+                    Prefs.settings-page = 1;
+                    root.nav = 4;
+                }
                 cat-group-opening(i) => { root.home-cat-opening(i); }
                 cat-sub-picked(g, s) => { root.home-cat-picked(g, s); }
                 cat-recommend => { root.home-cat-recommend(); }
