@@ -572,9 +572,12 @@ impl LiveSite for Huya {
                 HuyaBitRate { name: "高清".into(), bit_rate: 2000 },
             ];
         }
+        // Some rooms list the same quality twice (e.g. two "蓝光6M"); show it once.
+        let mut seen = std::collections::HashSet::new();
         Ok(data
             .bit_rates
             .iter()
+            .filter(|b| seen.insert(b.name.clone()))
             .map(|b| LivePlayQuality {
                 quality: b.name.clone(),
                 data: json!({ "lines": data.lines, "bit_rate": b.bit_rate }),

@@ -53,6 +53,7 @@ NeatLive 是开源项目 [Simple Live](https://github.com/xiaoyaocz/dart_simple_
 | 项目 | 说明 |
 | --- | --- |
 | 系统 | Windows 10 / 11，64 位 |
+| 运行库 | 需要微软 Visual C++ 运行库（x64）。大多数电脑已经装过；如果打开时提示找不到 `VCRUNTIME140.dll` 或 `MSVCP140.dll`，从微软官方下载 [vc_redist.x64.exe](https://aka.ms/vs/17/release/vc_redist.x64.exe) 安装即可（说明见[微软文档](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)） |
 | 安装 | 不用安装。播放组件 libmpv 打包在 exe 里，第一次运行时释放到 `%LOCALAPPDATA%\NeatLive\mpv\` |
 | WebView2 | 只有抖音、快手的登录窗口需要。Windows 11 自带，Windows 10 一般也已装好 |
 | 字体 | 装了 Noto Sans SC 时界面用它显示，否则用系统的微软雅黑 |

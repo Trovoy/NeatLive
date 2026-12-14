@@ -61,7 +61,9 @@ $changes
 - ``NeatLive.exe``：单文件，双击运行
 - ``$zipName``：同一个 exe，附带许可证文本
 
-系统要求 Windows 10 / 11 64 位。exe 没有数字签名，第一次运行时 Windows 可能提示“已保护你的电脑”，点“更多信息 → 仍要运行”。
+系统要求 Windows 10 / 11 64 位，并需要微软 Visual C++ 运行库（x64）。大多数电脑已经装过；如果打开时提示找不到 ``VCRUNTIME140.dll`` 或 ``MSVCP140.dll``，请从微软官方下载 [vc_redist.x64.exe](https://aka.ms/vs/17/release/vc_redist.x64.exe) 安装。
+
+exe 没有数字签名，第一次运行时 Windows 可能提示“已保护你的电脑”，点“更多信息 → 仍要运行”。
 
 | 文件 | SHA-256 |
 | --- | --- |
