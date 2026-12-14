@@ -88,6 +88,11 @@ fn utc_offset() -> i64 {
 }
 
 /// Dart's `DateTime.toString()` form, e.g. `2026-12-13 08:04:32.000`.
+/// Local "YYYY-MM-DD HH:MM" for a Unix time.
+pub fn local_minute(secs: i64) -> String {
+    format_time(secs + utc_offset())[..16].to_string()
+}
+
 fn format_time(secs: i64) -> String {
     let (y, m, d) = civil_from_days(secs.div_euclid(86400));
     let s = secs.rem_euclid(86400);

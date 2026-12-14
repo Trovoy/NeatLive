@@ -853,10 +853,22 @@ pub mod login {
             !is_cookie_expired(&cookie)
         };
         if !usable {
-            bail!("斗鱼登录已失效，请重新扫码");
+            return Err(LoginExpired.into());
         }
         Ok(cookie)
     }
+
+    /// The renewal token no longer buys a play cookie: the login is gone.
+    #[derive(Debug)]
+    pub struct LoginExpired;
+
+    impl std::fmt::Display for LoginExpired {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("斗鱼登录已失效，请重新扫码")
+        }
+    }
+
+    impl std::error::Error for LoginExpired {}
 }
 
 #[cfg(test)]

@@ -46,6 +46,7 @@ export struct Dm { text: string, color: color, lane: int, start: int }
 export struct Line { user: string, text: string, hue: int, system: bool, count: int }
 export struct Sc { user: string, text: string, price: string, initial: string, tint: color, left: float }
 export struct SyncDevice { name: string, detail: string, address: string }
+export struct KeyValue { key: string, value: string }
 
 // Chat name colours, as on the desktop.
 global Hues {
@@ -444,6 +445,7 @@ global MeIcons {
     out property <string> plus: "M5 12h14M12 5v14";
     out property <string> scan: "M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 12h8";
     out property <string> download: "M12 4v11M7 10l5 5 5-5M5 20h14";
+    out property <string> logout: "M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4 M10 8l-4 4 4 4 M6 12h10";
 }
 
 // On/off, 40 × 22 with a 16 knob and 3 inside, as approved.
@@ -479,6 +481,7 @@ component SettingRow inherits Rectangle {
     in property <string> value;
     in property <bool> first;
     in property <bool> has-switch;
+    in property <bool> alert;
     in-out property <bool> checked;
     callback clicked;
     callback toggled(bool);
@@ -502,7 +505,8 @@ component SettingRow inherits Rectangle {
         VerticalLayout { alignment: center; Icon { d: root.d; size: 20px; color: Theme.lite; } }
         Label { text: root.label; font-size: 15px; }
         Rectangle { horizontal-stretch: 1; }
-        if root.value != "": Label { text: root.value; font-size: 13px; ink: Theme.muted; }
+        if root.alert: VerticalLayout { alignment: center; Rectangle { width: 7px; height: 7px; border-radius: 3.5px; background: #FF6B6B; } }
+        if root.value != "": Label { text: root.value; font-size: 13px; ink: root.alert ? #FF8A80 : Theme.muted; }
         if !root.has-switch: VerticalLayout { alignment: center; Icon { d: Icons.chevron-right; size: 16px; weight: 2px; color: Theme.dim; } }
         if root.has-switch: VerticalLayout {
             alignment: center;
@@ -518,7 +522,7 @@ component SettingGroup inherits VerticalLayout {
     padding-right: 16px;
     padding-top: 14px;
     spacing: 7px;
-    HorizontalLayout { padding-left: 4px; Text { text: root.title; font-size: 12px; color: Theme.dim; } }
+    if root.title != "": HorizontalLayout { padding-left: 4px; Text { text: root.title; font-size: 12px; color: Theme.dim; } }
     Rectangle {
         border-radius: 12px;
         background: Theme.panel;
@@ -526,6 +530,47 @@ component SettingGroup inherits VerticalLayout {
         border-color: #FFFFFF0F;
         clip: true;
         VerticalLayout { @children }
+    }
+}
+
+// A fact in a settings card: name on the left, value on the right.
+component InfoRow inherits Rectangle {
+    in property <string> key;
+    in property <string> value;
+    in property <bool> first;
+    height: 52px;
+    if !root.first: Rectangle { y: 0; height: 1px; background: #FFFFFF0D; }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        Label { text: root.key; font-size: 15px; }
+        Rectangle { horizontal-stretch: 1; }
+        Label { text: root.value; font-size: 14px; ink: Theme.muted; }
+    }
+}
+
+// An action in a settings card: icon and name, in red when it undoes something.
+component ActionRow inherits Rectangle {
+    in property <string> d;
+    in property <string> label;
+    in property <bool> first;
+    in property <bool> danger;
+    in property <bool> chevron;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 52px;
+    ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+    Rectangle { background: ta.pressed ? Theme.hover : transparent; }
+    if !root.first: Rectangle { y: 0; height: 1px; background: #FFFFFF0D; }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 12px;
+        spacing: 12px;
+        opacity: root.enabled ? 1 : 0.45;
+        VerticalLayout { alignment: center; Icon { d: root.d; size: 20px; color: root.danger ? #FF6B6B : Theme.lite; } }
+        Label { text: root.label; font-size: 15px; ink: root.danger ? #FF6B6B : Theme.text; }
+        Rectangle { horizontal-stretch: 1; }
+        if root.chevron: VerticalLayout { alignment: center; Icon { d: Icons.chevron-right; size: 16px; weight: 2px; color: Theme.dim; } }
     }
 }
 
@@ -855,6 +900,21 @@ export component PhoneApp inherits Window {
     in-out property <string> block-name;
     // Accounts.
     in property <[string]> accounts: ["未登录", "未登录", "未登录", "未登录"];
+    in property <[bool]> accounts-expired;
+    // The account page (page 6).
+    in property <string> acc-title;
+    in property <string> acc-name;
+    in property <string> acc-initial;
+    in property <color> acc-tint;
+    in property <image> acc-face;
+    in property <bool> acc-has-face;
+    // 0 not checked, 1 works, 2 expired, 3 checking, 4 the check failed.
+    in property <int> acc-state;
+    in property <string> acc-line;
+    in property <[KeyValue]> acc-info;
+    callback acc-check();
+    callback acc-relogin();
+    callback acc-logout();
     in-out property <int> logout-site;
     // 弹幕设置.
     in-out property <float> dm-font: 18;
@@ -1046,6 +1106,7 @@ export component PhoneApp inherits Window {
         if root.page == 3 { root.page = root.shield-return; return true; }
         if root.page == 4 { root.page = 0; return true; }
         if root.page == 5 { root.qr-close(); return true; }
+        if root.page == 6 { root.page = 0; return true; }
         if root.nav == 2 && root.area != "" { root.area = ""; return true; }
         if root.nav != 0 { root.nav = 0; return true; }
         return false;
@@ -1268,6 +1329,7 @@ export component PhoneApp inherits Window {
                             d: Icons.user;
                             label: name;
                             value: root.accounts.length > i ? root.accounts[i] : "";
+                            alert: root.accounts-expired.length > i && root.accounts-expired[i];
                             clicked => { root.account(i); }
                         }
                     }
@@ -1771,15 +1833,104 @@ export component PhoneApp inherits Window {
                     }
                 }
             }
-            Text {
-                y: parent.height - root.bottom-inset - 28px - self.height;
-                x: 20px;
-                width: parent.width - 40px;
-                text: "登录信息用系统密钥库加密，只存在这台手机上，\n同步时不会发出去。";
-                font-size: 12px;
-                color: Theme.muted;
-                wrap: word-wrap;
-                horizontal-alignment: center;
+        }
+        // ---------------- 账号信息 ----------------
+        if root.page == 6: Rectangle {
+            background: Theme.bg;
+            TouchArea { }
+            Rectangle {
+                y: root.top-inset;
+                height: 48px;
+                IconTap { x: 4px; d: Icons.back; size: 22px; weight: 2px; ink: Theme.text; clicked => { root.back(); } }
+                Text { x: 50px; text: root.acc-title; font-size: 20px; font-weight: Theme.w-strong; color: Theme.text; vertical-alignment: center; }
+            }
+            Flickable {
+                y: root.top-inset + 48px;
+                height: parent.height - self.y;
+                content-height: acc-col.preferred-height + 40px + root.bottom-inset;
+                acc-col := VerticalLayout {
+                    alignment: start;
+                    width: min(parent.width, 460px);
+                    x: (parent.width - self.width) / 2;
+                    // Who, and whether the login works.
+                    VerticalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        padding-top: 14px;
+                        Rectangle {
+                            height: 84px;
+                            border-radius: 16px;
+                            background: Theme.panel;
+                            border-width: 1px;
+                            border-color: #FFFFFF0F;
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                spacing: 14px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 52px;
+                                        height: 52px;
+                                        border-radius: 26px;
+                                        background: root.acc-tint;
+                                        clip: true;
+                                        if !root.acc-has-face: Label { text: root.acc-initial; font-size: 22px; font-weight: Theme.w-strong; ink: #FFFFFF; }
+                                        if root.acc-has-face: Image { width: 52px; height: 52px; source: root.acc-face; image-fit: cover; }
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 4px;
+                                    Label { text: root.acc-name; font-size: 18px; font-weight: Theme.w-strong; height: 24px; }
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        spacing: 6px;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Rectangle {
+                                                width: 7px;
+                                                height: 7px;
+                                                border-radius: 3.5px;
+                                                background: root.acc-state == 1 ? #5BC98A : root.acc-state == 2 ? #FF6B6B : #6E717C;
+                                            }
+                                        }
+                                        Label { text: root.acc-line; font-size: 13px; ink: Theme.muted; height: 18px; }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if root.acc-state == 2: VerticalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        padding-top: 14px;
+                        Rectangle {
+                            height: 44px;
+                            border-radius: 12px;
+                            background: rl.pressed ? Theme.accent.darker(0.1) : Theme.accent;
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: 8px;
+                                VerticalLayout { alignment: center; Icon { d: MeIcons.scan; size: 18px; weight: 2px; color: Theme.on-accent; } }
+                                Label { text: "重新登录"; font-size: 15px; font-weight: Theme.w-strong; ink: Theme.on-accent; }
+                            }
+                            rl := TouchArea { clicked => { root.acc-relogin(); } }
+                        }
+                    }
+                    if root.acc-info.length > 0: SettingGroup {
+                        title: "账号信息";
+                        for kv[i] in root.acc-info: InfoRow { first: i == 0; key: kv.key; value: kv.value; }
+                    }
+                    if root.acc-state != 2: SettingGroup {
+                        ActionRow { first: true; d: Icons.refresh; label: "重新校验"; enabled: root.acc-state != 3; clicked => { root.acc-check(); } }
+                        ActionRow { d: MeIcons.scan; label: "重新登录"; chevron: true; clicked => { root.acc-relogin(); } }
+                    }
+                    SettingGroup {
+                        if root.acc-state == 2: ActionRow { first: true; d: Icons.refresh; label: "重新校验"; clicked => { root.acc-check(); } }
+                        ActionRow { first: root.acc-state != 2; d: MeIcons.logout; label: "退出登录"; danger: true; clicked => { root.acc-logout(); } }
+                    }
+                }
             }
         }
         if root.page == 4: Rectangle {
@@ -2513,12 +2664,6 @@ export component PhoneApp inherits Window {
                         }
                     }
                     if root.sheet == 4: VerticalLayout {
-                        spacing: 10px;
-                        HorizontalLayout {
-                            padding-left: 12px;
-                            padding-right: 12px;
-                            Text { text: "退出后按未登录的方式看直播，随时可以再登录。"; font-size: 13px; color: Theme.muted; wrap: word-wrap; }
-                        }
                         SheetButtons {
                             yes: "退出";
                             danger: true;
@@ -2666,7 +2811,8 @@ export component PhoneApp inherits Window {
         }
 
         if root.toast != "" && !root.pip: Rectangle {
-            y: root.height - root.bottom-inset - 110px;
+            // Above the bottom bar (12 + 68) with 14 between, when it shows.
+            y: root.height - root.bottom-inset - self.height - (root.page == 0 ? 94px : 72px);
             x: (root.width - self.width) / 2;
             width: tt.width + 32px;
             height: 38px;

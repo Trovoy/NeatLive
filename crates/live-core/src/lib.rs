@@ -1,5 +1,6 @@
 //! Platform clients for SimpleLive: room lists, play URLs and danmaku.
 
+pub mod account;
 pub mod danmaku;
 pub mod http;
 pub mod model;

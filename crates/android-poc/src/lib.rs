@@ -163,6 +163,15 @@ struct App {
     qr_polling: Cell<bool>,
     // Douyin and Kuaishou: their QR login runs inside their page, loaded hidden.
     qr_from_page: Cell<bool>,
+    /// Where the QR page goes back to: 我的 (0) or the account page (6).
+    qr_return: Cell<i32>,
+    /// How the login under way is done: "qr" or "web".
+    login_via: Cell<&'static str>,
+    /// Per account row: its check state (as acc-state) and when it was last checked.
+    acc: RefCell<[(i32, i64); 4]>,
+    /// The account page's row, if open.
+    acc_row: Cell<usize>,
+    acc_face_gen: Cell<u64>,
     douyu_qr: Arc<tokio::sync::Mutex<Option<live_core::sites::douyu::login::QrSession>>>,
     // 醒目留言: shown cards and, per card, its id and time span (ms).
     scs: Rc<VecModel<Sc>>,
@@ -251,6 +260,11 @@ fn android_main(android: slint::android::AndroidApp) {
         qr_text: RefCell::default(),
         qr_polling: Cell::new(false),
         qr_from_page: Cell::new(false),
+        qr_return: Cell::new(0),
+        login_via: Cell::new("qr"),
+        acc: RefCell::new([(0, 0); 4]),
+        acc_row: Cell::new(0),
+        acc_face_gen: Cell::new(0),
         douyu_qr: Arc::default(),
         scs: Rc::new(VecModel::default()),
         sc_times: RefCell::default(),
@@ -412,6 +426,20 @@ fn android_main(android: slint::android::AndroidApp) {
     ui.on_qr_web(move || a.qr_web());
     let a = app.clone();
     ui.on_logout(move |i| a.logout(i as usize));
+    let a = app.clone();
+    ui.on_acc_check(move || a.check_accounts(Some(a.acc_row.get()), true));
+    let a = app.clone();
+    ui.on_acc_relogin(move || {
+        a.qr_return.set(6);
+        a.qr_open(ACCOUNT_SITES[a.acc_row.get()]);
+    });
+    let a = app.clone();
+    ui.on_acc_logout(move || {
+        if let Some(ui) = a.ui.upgrade() {
+            ui.set_logout_site(a.acc_row.get() as i32);
+            ui.set_sheet(4);
+        }
+    });
     let a = app.clone();
     ui.on_set_pip(move |on| {
         a.set_setting(|s| s.pip = on);
@@ -1751,6 +1779,196 @@ impl App {
             }
         }
         self.show_accounts();
+        self.check_accounts(None, false);
+    }
+
+    fn cookie_of(&self, id: &str) -> String {
+        let s = &self.store.borrow().data.settings;
+        match id {
+            "bilibili" => s.bili_cookie.clone(),
+            "douyu" => s.douyu_cookie.clone(),
+            "douyin" => s.douyin_cookie.clone(),
+            _ => s.kuaishou_cookie.clone(),
+        }
+    }
+
+    /// The name shown for a logged-in account, if the platform told us.
+    fn account_name(&self, i: usize) -> String {
+        let s = &self.store.borrow().data.settings;
+        let id = ACCOUNT_SITES[i];
+        let saved = s.accounts.get(id).map(|a| a.name.clone()).unwrap_or_default();
+        match id {
+            "bilibili" if !s.bili_name.is_empty() => s.bili_name.clone(),
+            "douyu" if saved.is_empty() => live_core::sites::douyu::login::nickname(&s.douyu_cookie),
+            _ => saved,
+        }
+    }
+
+    /// Ask the platforms whether saved logins still work. Only a clear
+    /// "expired" changes anything; an unclear answer keeps the login.
+    fn check_accounts(&self, only: Option<usize>, by_user: bool) {
+        for (i, id) in ACCOUNT_SITES.iter().copied().enumerate() {
+            if only.is_some_and(|o| o != i) {
+                continue;
+            }
+            let cookie = self.cookie_of(id);
+            if cookie.is_empty() {
+                continue;
+            }
+            self.acc.borrow_mut()[i].0 = 3;
+            rt().spawn(async move {
+                let r = live_core::account::check(id, &cookie).await;
+                on_ui(move |app| app.check_done(i, &cookie, r, by_user));
+            });
+        }
+        self.show_accounts();
+        self.acc_fill();
+    }
+
+    fn check_done(&self, i: usize, cookie: &str, r: anyhow::Result<live_core::account::Check>, by_user: bool) {
+        use live_core::account::Check;
+        let id = ACCOUNT_SITES[i];
+        // Logged out or in again meanwhile: this answer is about an old login.
+        if self.cookie_of(id) != cookie {
+            return;
+        }
+        let checked = (now_secs(), self.acc.borrow()[i].1);
+        match r {
+            Ok(Check::Valid { name, face, uid, cookie: renewed }) => {
+                if let Some(c) = &renewed {
+                    if let Some(s) = self.site_by_id(id) {
+                        s.set_account(c, uid);
+                    }
+                }
+                self.set_setting(|s| {
+                    if let Some(c) = renewed {
+                        match id {
+                            "douyu" => s.douyu_cookie = c,
+                            "douyin" => s.douyin_cookie = c,
+                            "kuaishou" => s.kuaishou_cookie = c,
+                            _ => s.bili_cookie = c,
+                        }
+                    }
+                    if id == "bilibili" {
+                        if !name.is_empty() {
+                            s.bili_name = name.clone();
+                        }
+                        if !face.is_empty() {
+                            s.bili_face = face.clone();
+                        }
+                    }
+                    let a = s.accounts.entry(id.to_string()).or_default();
+                    if !name.is_empty() {
+                        a.name = name;
+                    }
+                    if !face.is_empty() {
+                        a.face = face;
+                    }
+                });
+                self.acc.borrow_mut()[i] = (1, checked.0);
+            }
+            Ok(Check::Expired) => {
+                self.acc.borrow_mut()[i] = (2, checked.0);
+                if !by_user {
+                    self.toast(&format!("{}登录已失效", ACCOUNT_NAMES[i]));
+                }
+            }
+            Err(e) => {
+                log::warn!("[account] {id} check: {e:#}");
+                self.acc.borrow_mut()[i] = (4, checked.1);
+                if by_user {
+                    self.toast("校验失败，稍后再试");
+                }
+            }
+        }
+        self.show_accounts();
+        self.acc_fill();
+    }
+
+    /// Open the account page for a logged-in row.
+    fn acc_open(&self, i: usize) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        self.acc_row.set(i);
+        self.acc_face_gen.set(self.acc_face_gen.get() + 1);
+        ui.set_acc_has_face(false);
+        ui.set_page(6);
+        self.acc_fill();
+        let face = {
+            let s = &self.store.borrow().data.settings;
+            let id = ACCOUNT_SITES[i];
+            let saved = s.accounts.get(id).map(|a| a.face.clone()).unwrap_or_default();
+            if id == "bilibili" && !s.bili_face.is_empty() { s.bili_face.clone() } else { saved }
+        };
+        if face.is_empty() {
+            return;
+        }
+        let gen = self.acc_face_gen.get();
+        rt().spawn(async move {
+            let Some(px) = images::load(&face, 156).await else { return };
+            on_ui(move |app| {
+                if app.acc_face_gen.get() != gen {
+                    return;
+                }
+                if let Some(ui) = app.ui.upgrade() {
+                    ui.set_acc_face(Image::from_rgba8(px));
+                    ui.set_acc_has_face(true);
+                }
+            });
+        });
+    }
+
+    /// Fill the account page from what is known now.
+    fn acc_fill(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        if ui.get_page() != 6 {
+            return;
+        }
+        let i = self.acc_row.get();
+        let id = ACCOUNT_SITES[i];
+        let site = ACCOUNT_NAMES[i];
+        let name = match self.account_name(i) {
+            n if n.is_empty() => format!("{site}用户"),
+            n => n,
+        };
+        let (state, at) = self.acc.borrow()[i];
+        let ago = |at: i64| match now_secs() - at {
+            d if d < 60 => "刚刚校验".to_string(),
+            d if d < 3600 => format!("{} 分钟前校验", d / 60),
+            d => format!("{} 小时前校验", d / 3600),
+        };
+        let line = match state {
+            1 => format!("登录有效 · {}", ago(at)),
+            2 => format!("登录已失效 · {}", ago(at)),
+            3 => "正在校验…".to_string(),
+            4 => "未能校验".to_string(),
+            _ => "已登录".to_string(),
+        };
+        let info = {
+            let s = &self.store.borrow().data.settings;
+            let a = s.accounts.get(id).cloned().unwrap_or_default();
+            let mut rows = Vec::new();
+            match a.via.as_str() {
+                "qr" => rows.push(("登录方式", "扫码登录".to_string())),
+                "web" => rows.push(("登录方式", "网页登录".to_string())),
+                _ => {}
+            }
+            if a.login_at > 0 {
+                rows.push(("登录时间", sync::local_minute(a.login_at)));
+            }
+            if id == "douyu" && !live_core::sites::douyu::login::cookie_value(&s.douyu_cookie, "LTP0").is_empty() {
+                rows.push(("续期", "到期会自动续期".to_string()));
+            }
+            rows.into_iter()
+                .map(|(k, v)| KeyValue { key: k.into(), value: v.into() })
+                .collect::<Vec<_>>()
+        };
+        ui.set_acc_title(format!("{site}账号").into());
+        ui.set_acc_name(name.clone().into());
+        ui.set_acc_initial(name.chars().next().map(String::from).unwrap_or_default().into());
+        ui.set_acc_tint(tint_for(&name));
+        ui.set_acc_state(state);
+        ui.set_acc_line(line.into());
+        ui.set_acc_info(ModelRc::new(VecModel::from(info)));
     }
 
     fn show_accounts(&self) {
@@ -1765,13 +1983,14 @@ impl App {
                 format!("已登录：{name}").into()
             }
         };
-        let rows = vec![
-            one(&s.bili_cookie, s.bili_name.clone()),
-            one(&s.douyu_cookie, live_core::sites::douyu::login::nickname(&s.douyu_cookie)),
-            one(&s.douyin_cookie, String::new()),
-            one(&s.kuaishou_cookie, String::new()),
-        ];
+        let acc = *self.acc.borrow();
+        let cookies = [&s.bili_cookie, &s.douyu_cookie, &s.douyin_cookie, &s.kuaishou_cookie];
+        let expired: Vec<bool> = (0..4).map(|i| !cookies[i].is_empty() && acc[i].0 == 2).collect();
+        let rows: Vec<SharedString> = (0..4)
+            .map(|i| if expired[i] { "登录已失效".into() } else { one(cookies[i], self.account_name(i)) })
+            .collect();
         ui.set_accounts(ModelRc::new(VecModel::from(rows)));
+        ui.set_accounts_expired(ModelRc::new(VecModel::from(expired)));
     }
 
     /// Tapping an account row: log in, or (when logged in) ask to log out.
@@ -1788,12 +2007,10 @@ impl App {
             .is_empty()
         };
         if logged {
-            if let Some(ui) = self.ui.upgrade() {
-                ui.set_logout_site(i as i32);
-                ui.set_sheet(4);
-            }
+            self.acc_open(i);
             return;
         }
+        self.qr_return.set(0);
         self.qr_open(id);
     }
 
@@ -1813,6 +2030,7 @@ impl App {
             .into(),
         );
         ui.set_page(5);
+        self.login_via.set("qr");
         let from_page = matches!(site, "douyin" | "kuaishou");
         self.qr_from_page.set(from_page);
         if from_page {
@@ -2010,7 +2228,8 @@ impl App {
         self.qr_gen.set(self.qr_gen.get() + 1);
         if let Some(ui) = self.ui.upgrade() {
             if ui.get_page() == 5 {
-                ui.set_page(0);
+                ui.set_page(self.qr_return.get());
+                self.acc_fill();
             }
         }
     }
@@ -2038,6 +2257,7 @@ impl App {
 
     /// The same site's web login instead.
     fn qr_web(&self) {
+        self.login_via.set("web");
         if self.qr_from_page.get() {
             java::show_login(OPEN_LOGIN_JS);
             return;
@@ -2066,7 +2286,7 @@ impl App {
                             s.bili_name = acc.name;
                             s.bili_face = acc.face;
                         });
-                        app.show_accounts();
+                        app.logged_in(0);
                         app.toast("哔哩哔哩已登录");
                     }
                     Ok(None) => app.toast("哔哩哔哩没有登录成功，再试一次"),
@@ -2084,8 +2304,30 @@ impl App {
             "douyin" => s.douyin_cookie = cookie,
             _ => s.kuaishou_cookie = cookie,
         });
-        self.show_accounts();
+        let i = ACCOUNT_SITES.iter().position(|x| *x == site).unwrap_or(3);
+        self.logged_in(i);
         self.toast(&format!("{name}已登录"));
+        // Douyin and Kuaishou tell who it is only when asked.
+        if matches!(site, "douyin" | "kuaishou") {
+            self.check_accounts(Some(i), false);
+        }
+    }
+
+    /// A fresh login: remember when and how, and that it works.
+    fn logged_in(&self, i: usize) {
+        let via = self.login_via.get();
+        self.set_setting(|s| {
+            let a = s.accounts.entry(ACCOUNT_SITES[i].to_string()).or_default();
+            *a = neat_shared::store::AccountInfo { login_at: now_secs(), via: via.into(), ..Default::default() };
+        });
+        self.acc.borrow_mut()[i] = (1, now_secs());
+        self.show_accounts();
+        self.acc_fill();
+        if let Some(ui) = self.ui.upgrade() {
+            if ui.get_page() == 6 && self.acc_row.get() == i {
+                self.acc_open(i);
+            }
+        }
     }
 
     fn logout(&self, i: usize) {
@@ -2105,6 +2347,15 @@ impl App {
             _ => s.kuaishou_cookie.clear(),
         });
         java::clear_web_cookies();
+        self.set_setting(|s| {
+            s.accounts.remove(id);
+        });
+        self.acc.borrow_mut()[i] = (0, 0);
+        if let Some(ui) = self.ui.upgrade() {
+            if ui.get_page() == 6 {
+                ui.set_page(0);
+            }
+        }
         self.show_accounts();
         self.toast("已退出登录");
     }
@@ -2306,6 +2557,7 @@ fn set_orientation(app: &slint::android::AndroidApp, o: i32) {
 
 /// The 账号 rows in 我的, in order.
 const ACCOUNT_SITES: [&str; 4] = ["bilibili", "douyu", "douyin", "kuaishou"];
+const ACCOUNT_NAMES: [&str; 4] = ["哔哩哔哩", "斗鱼", "抖音", "快手"];
 
 /// A desktop browser: the platforms' computer login pages offer password
 /// and SMS login, which their phone pages hand off to their own apps.

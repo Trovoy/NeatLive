@@ -125,6 +125,8 @@ pub struct Settings {
     pub douyin_cookie: String,
     #[serde(with = "crate::secret::field")]
     pub kuaishou_cookie: String,
+    /// Per site id: who is logged in, and when and how they logged in.
+    pub accounts: std::collections::BTreeMap<String, AccountInfo>,
     /// Windows notification when a followed anchor goes live.
     pub live_notify: bool,
     /// WebDAV sync target (a folder URL) and its login.
@@ -187,12 +189,25 @@ impl Default for Settings {
             douyu_cookie: String::new(),
             douyin_cookie: String::new(),
             kuaishou_cookie: String::new(),
+            accounts: Default::default(),
             live_notify: true,
             dav_url: String::new(),
             dav_user: String::new(),
             dav_pass: String::new(),
         }
     }
+}
+
+/// A logged-in platform account, as shown on its account page.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AccountInfo {
+    pub name: String,
+    pub face: String,
+    /// Unix seconds.
+    pub login_at: i64,
+    /// "qr" or "web".
+    pub via: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
