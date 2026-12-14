@@ -50,6 +50,47 @@ import javax.crypto.spec.GCMParameterSpec;
 public class MainActivity extends NativeActivity {
     private static final ConcurrentLinkedQueue<String> events = new ConcurrentLinkedQueue<>();
     private final Handler main = new Handler(Looper.getMainLooper());
+
+    @Override
+    protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        fastestRefresh();
+    }
+
+    // Without asking, the system runs the app at 60Hz even on a 120/165Hz
+    // screen: ask for the fastest mode at the current resolution.
+    private float refresh;
+
+    // The drawing surface asks for that rate as well: some systems (ColorOS)
+    // keep apps at 120Hz unless the surface itself asks.
+    @Override
+    public void surfaceChanged(android.view.SurfaceHolder holder, int format, int width, int height) {
+        super.surfaceChanged(holder, format, width, height);
+        if (Build.VERSION.SDK_INT >= 30 && refresh > 0) {
+            try {
+                holder.getSurface().setFrameRate(refresh, android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
+            } catch (RuntimeException e) {
+                android.util.Log.w("NeatLive", "setFrameRate: " + e);
+            }
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void fastestRefresh() {
+        android.view.Display d = getWindowManager().getDefaultDisplay();
+        android.view.Display.Mode cur = d.getMode();
+        // Up to 165Hz: faster modes (185Hz on some phones) are for games.
+        android.view.Display.Mode best = cur;
+        for (android.view.Display.Mode m : d.getSupportedModes()) {
+            if (m.getPhysicalWidth() == cur.getPhysicalWidth() && m.getPhysicalHeight() == cur.getPhysicalHeight()
+                    && m.getRefreshRate() < 166f && m.getRefreshRate() > best.getRefreshRate()) best = m;
+        }
+        refresh = best.getRefreshRate();
+        WindowManager.LayoutParams p = getWindow().getAttributes();
+        p.preferredDisplayModeId = best.getModeId();
+        p.preferredRefreshRate = best.getRefreshRate();
+        getWindow().setAttributes(p);
+    }
     private volatile boolean pipWanted;
     private Dialog login;
 
