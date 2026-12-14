@@ -170,7 +170,7 @@ component NavTab inherits Rectangle {
     callback clicked;
     property <color> ink: root.selected ? Theme.accent : #E4E5E9;
     animate ink { duration: 160ms; }
-    height: 56px;
+    // Fills the bar's height, so icon and name sit in its middle.
     glow := Rectangle {
         width: 92px;
         height: 92px;
@@ -182,6 +182,8 @@ component NavTab inherits Rectangle {
     VerticalLayout {
         alignment: center;
         spacing: 3px;
+        // Measured on screen: this evens the ink above and below.
+        padding-bottom: 1px;
         HorizontalLayout {
             alignment: center;
             Rectangle {
