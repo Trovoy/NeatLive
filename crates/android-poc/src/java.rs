@@ -126,16 +126,55 @@ pub struct Login {
 }
 
 pub fn open_login(site: &str, l: &Login) {
+    open_login_page(site, l, false);
+}
+
+/// Load the login page invisibly (touches pass through to the app); its
+/// script reports as "qrimg" and "qrpage" events. `show_login` reveals it.
+pub fn open_login_hidden(site: &str, l: &Login) {
+    open_login_page(site, l, true);
+}
+
+/// Reveal the hidden login page, then run `script` in it.
+pub fn show_login(script: &str) {
+    call("showLogin", |env, a| {
+        let s = env.new_string(script)?;
+        env.call_method(a, "showLogin", "(Ljava/lang/String;)V", &[JValue::Object(&s)]).map(|_| ())
+    });
+}
+
+pub fn eval_login(script: &str) {
+    call("evalLogin", |env, a| {
+        let s = env.new_string(script)?;
+        env.call_method(a, "evalLogin", "(Ljava/lang/String;)V", &[JValue::Object(&s)]).map(|_| ())
+    });
+}
+
+pub fn close_login() {
+    void_call("closeLogin", "()V", &[]);
+}
+
+/// Copy a picture file into the phone's pictures.
+pub fn save_picture(path: &str, name: &str) -> bool {
+    call("savePicture", |env, a| {
+        let (p, n) = (env.new_string(path)?, env.new_string(name)?);
+        env.call_method(a, "savePicture", "(Ljava/lang/String;Ljava/lang/String;)Z", &[JValue::Object(&p), JValue::Object(&n)])?.z()
+    })
+    .unwrap_or(false)
+}
+
+fn open_login_page(site: &str, l: &Login, hidden: bool) {
     call("openLogin", |env, a| {
         let strs = [site, l.title, l.url, l.cookie_urls, l.done_key, l.user_agent, l.script]
             .into_iter()
             .map(|s| env.new_string(s))
             .collect::<jni::errors::Result<Vec<_>>>()?;
-        let args: Vec<JValue> = strs.iter().map(|s| JValue::Object(s)).collect();
+        let mut args: Vec<JValue> = strs.iter().map(|s| JValue::Object(s)).collect();
+        args.push(JValue::Bool(hidden.into()));
         env.call_method(
             a,
             "openLogin",
-            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)V",
             &args,
         )
         .map(|_| ())

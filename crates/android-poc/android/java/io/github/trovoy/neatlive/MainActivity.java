@@ -225,7 +225,7 @@ public class MainActivity extends NativeActivity {
      * 完成 is tapped. Reports "login\t<site>\t<cookie>" or "login\t<site>\t"
      * when closed without one. The WebView keeps no cookies afterwards.
      */
-    public void openLogin(String site, String title, String url, String cookieUrls, String doneKey, String userAgent, String script) {
+    public void openLogin(String site, String title, String url, String cookieUrls, String doneKey, String userAgent, String script, boolean hidden) {
         main.post(() -> {
             if (login != null) return;
             CookieManager cm = CookieManager.getInstance();
@@ -263,7 +263,7 @@ public class MainActivity extends NativeActivity {
             // Sites that also log in by QR code: the same switch as the app's
             // QR page, with 网页登录 picked.
             TextView toQr = null;
-            if (site.equals("bilibili") || site.equals("douyu")) {
+            if (hidden || site.equals("bilibili") || site.equals("douyu")) {
                 LinearLayout seg = new LinearLayout(this);
                 seg.setPadding(dp(3), dp(3), dp(3), dp(3));
                 GradientDrawable segBg = new GradientDrawable();
@@ -300,6 +300,30 @@ public class MainActivity extends NativeActivity {
             if (userAgent != null && !userAgent.isEmpty()) s.setUserAgentString(userAgent);
             cm.setAcceptCookie(true);
             cm.setAcceptThirdPartyCookies(web, true);
+            if (hidden) {
+                // The page runs the site's QR login for the app's QR page and
+                // reports here: pictures are saved as files, the rest is JSON.
+                web.addJavascriptInterface(new Object() {
+                    @android.webkit.JavascriptInterface
+                    public void qr(String data) {
+                        int comma = data.indexOf(',');
+                        if (!data.startsWith("data:image/") || comma < 0) return;
+                        try {
+                            byte[] png = Base64.decode(data.substring(comma + 1), Base64.DEFAULT);
+                            java.io.File file = new java.io.File(getCacheDir(), "login-qr-" + (++qrCount) + ".png");
+                            try (java.io.FileOutputStream out = new java.io.FileOutputStream(file)) { out.write(png); }
+                            new java.io.File(getCacheDir(), "login-qr-" + (qrCount - 2) + ".png").delete();
+                            events.add("qrimg\t" + site + "\t" + file.getAbsolutePath());
+                        } catch (Exception e) {
+                            events.add("log\tqr picture: " + e);
+                        }
+                    }
+                    @android.webkit.JavascriptInterface
+                    public void post(String json) {
+                        events.add("qrpage\t" + site + "\t" + json.replace('\t', ' ').replace('\n', ' '));
+                    }
+                }, "NeatLiveQr");
+            }
             web.setWebViewClient(new WebViewClient() {
                 @Override
                 public void onPageFinished(WebView view, String u) {
@@ -363,6 +387,10 @@ public class MainActivity extends NativeActivity {
             if (toQr != null) {
                 toQr.setOnClickListener(v -> {
                     if (finished[0]) return;
+                    if (hidden) {
+                        setLoginShown(d, false);
+                        return;
+                    }
                     finished[0] = true;
                     events.add("qr\t" + site);
                     cm.removeAllCookies(null);
@@ -374,8 +402,30 @@ public class MainActivity extends NativeActivity {
                 });
             }
             done.setOnClickListener(v -> finish.run());
-            back.setOnClickListener(v -> finish.run());
+            if (hidden) {
+                // Shown over the app's QR page: back goes back to it.
+                back.setOnClickListener(v -> setLoginShown(d, false));
+                d.setOnKeyListener((dlg, key, ev) -> {
+                    if (key != android.view.KeyEvent.KEYCODE_BACK) return false;
+                    if (ev.getAction() == android.view.KeyEvent.ACTION_UP) setLoginShown(d, false);
+                    return true;
+                });
+            } else {
+                back.setOnClickListener(v -> finish.run());
+            }
             d.setOnCancelListener(x -> finish.run());
+            loginWeb = web;
+            loginClose = () -> {
+                if (finished[0]) return;
+                finished[0] = true;
+                cm.removeAllCookies(null);
+                cm.flush();
+                web.stopLoading();
+                web.destroy();
+                d.dismiss();
+                login = null;
+                loginWeb = null;
+            };
             d.setContentView(root);
             Window w = d.getWindow();
             if (w != null) {
@@ -384,6 +434,7 @@ public class MainActivity extends NativeActivity {
                 w.setNavigationBarColor(bg);
                 w.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
             }
+            if (hidden) setLoginShown(d, false);
             d.show();
             web.loadUrl(url);
             main.postDelayed(poll, 1000);
@@ -406,6 +457,67 @@ public class MainActivity extends NativeActivity {
                     for (int dy = 0; dy < scale; dy++)
                         java.util.Arrays.fill(px, (4 * scale + y * scale + dy) * size + 4 * scale + x * scale, (4 * scale + y * scale + dy) * size + 4 * scale + (x + 1) * scale, Color.BLACK);
         android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(px, size, size, android.graphics.Bitmap.Config.ARGB_8888);
+        android.content.ContentValues v = new android.content.ContentValues();
+        v.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name);
+        v.put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png");
+        v.put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/NeatLive");
+        android.content.ContentResolver cr = getContentResolver();
+        android.net.Uri uri = cr.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+        if (uri == null) return false;
+        try (java.io.OutputStream out = cr.openOutputStream(uri)) {
+            return out != null && bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out);
+        } catch (java.io.IOException e) {
+            cr.delete(uri, null, null);
+            return false;
+        }
+    }
+
+    private int qrCount;
+    private Runnable loginClose;
+    private WebView loginWeb;
+
+    /** A hidden login page sits invisible above the app and lets touches through. */
+    private void setLoginShown(Dialog d, boolean shown) {
+        Window w = d.getWindow();
+        if (w == null) return;
+        WindowManager.LayoutParams p = w.getAttributes();
+        p.alpha = shown ? 1f : 0f;
+        p.dimAmount = 0f;
+        w.setAttributes(p);
+        int pass = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+        if (shown) w.clearFlags(pass); else w.addFlags(pass);
+        w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+    }
+
+    /** Show the hidden login page (网页登录, or the site wants more than a scan). */
+    public void showLogin(String script) {
+        main.post(() -> {
+            if (login == null) return;
+            setLoginShown(login, true);
+            if (loginWeb != null && script != null && !script.isEmpty()) loginWeb.evaluateJavascript(script, null);
+        });
+    }
+
+    /** Run a script in the login page. */
+    public void evalLogin(String script) {
+        main.post(() -> { if (login != null && loginWeb != null) loginWeb.evaluateJavascript(script, null); });
+    }
+
+    /** Close the login page without reporting anything. */
+    public void closeLogin() {
+        main.post(() -> { if (loginClose != null && login != null) loginClose.run(); });
+    }
+
+    /** Copy a picture into Pictures/NeatLive, with a white margin for scanners. */
+    public boolean savePicture(String path, String name) {
+        if (Build.VERSION.SDK_INT < 29) return false;
+        android.graphics.Bitmap src = android.graphics.BitmapFactory.decodeFile(path);
+        if (src == null) return false;
+        int pad = Math.max(src.getWidth(), src.getHeight()) / 8;
+        android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(src.getWidth() + pad * 2, src.getHeight() + pad * 2, android.graphics.Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas c = new android.graphics.Canvas(bmp);
+        c.drawColor(Color.WHITE);
+        c.drawBitmap(src, pad, pad, null);
         android.content.ContentValues v = new android.content.ContentValues();
         v.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name);
         v.put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png");

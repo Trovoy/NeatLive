@@ -161,6 +161,8 @@ struct App {
     qr_key: RefCell<String>,
     qr_text: RefCell<String>,
     qr_polling: Cell<bool>,
+    // Douyin and Kuaishou: their QR login runs inside their page, loaded hidden.
+    qr_from_page: Cell<bool>,
     douyu_qr: Arc<tokio::sync::Mutex<Option<live_core::sites::douyu::login::QrSession>>>,
     // 醒目留言: shown cards and, per card, its id and time span (ms).
     scs: Rc<VecModel<Sc>>,
@@ -248,6 +250,7 @@ fn android_main(android: slint::android::AndroidApp) {
         qr_key: RefCell::default(),
         qr_text: RefCell::default(),
         qr_polling: Cell::new(false),
+        qr_from_page: Cell::new(false),
         douyu_qr: Arc::default(),
         scs: Rc::new(VecModel::default()),
         sc_times: RefCell::default(),
@@ -1791,11 +1794,7 @@ impl App {
             }
             return;
         }
-        match id {
-            "bilibili" | "douyu" => self.qr_open(id),
-            // Their pages show phones no QR code: log in on the page itself.
-            _ => java::open_login(id, &login_page(id)),
-        }
+        self.qr_open(id);
     }
 
     // ------------------------------------------------------------ 扫码登录
@@ -1804,9 +1803,83 @@ impl App {
         let Some(ui) = self.ui.upgrade() else { return };
         self.qr_site.set(site);
         ui.set_qr_title(login_page(site).title.into());
-        ui.set_qr_app(if site == "bilibili" { "哔哩哔哩" } else { "斗鱼" }.into());
+        ui.set_qr_app(
+            match site {
+                "bilibili" => "哔哩哔哩",
+                "douyu" => "斗鱼",
+                "douyin" => "抖音",
+                _ => "快手",
+            }
+            .into(),
+        );
         ui.set_page(5);
-        self.qr_start();
+        let from_page = matches!(site, "douyin" | "kuaishou");
+        self.qr_from_page.set(from_page);
+        if from_page {
+            // The page warms up (the site's own scripts set up the browser
+            // the API expects), then its script asks for a code.
+            self.qr_reset("正在获取二维码…");
+            let page = java::Login {
+                script: if site == "douyin" { DOUYIN_QR_JS } else { KUAISHOU_QR_JS },
+                url: if site == "douyin" { DOUYIN_QR_URL } else { login_page(site).url },
+                ..login_page(site)
+            };
+            java::open_login_hidden(site, &page);
+        } else {
+            self.qr_start();
+        }
+    }
+
+    /// A QR code picture from the hidden page.
+    fn qr_page_picture(&self, site: &str, path: String) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        if ui.get_page() != 5 || self.qr_site.get() != site {
+            return;
+        }
+        match slint::Image::load_from_path(std::path::Path::new(&path)) {
+            Ok(img) => {
+                ui.set_qr_image(img);
+                ui.set_qr_ready(true);
+                ui.set_qr_expired(false);
+                ui.set_qr_scanned(false);
+                ui.set_qr_status("等待扫码".into());
+                *self.qr_text.borrow_mut() = path;
+            }
+            Err(e) => log::warn!("qr picture: {e}"),
+        }
+    }
+
+    /// News from the hidden page's QR login.
+    fn qr_page_news(&self, site: &str, json: &str) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        if ui.get_page() != 5 || self.qr_site.get() != site {
+            return;
+        }
+        let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+        match v["t"].as_str().unwrap_or("") {
+            "scanned" => {
+                ui.set_qr_scanned(true);
+                ui.set_qr_status(format!("已扫码，请在{}里确认", ui.get_qr_app()).into());
+            }
+            "confirmed" => ui.set_qr_status("已确认，正在登录…".into()),
+            "expired" => {
+                ui.set_qr_expired(true);
+                ui.set_qr_scanned(false);
+                ui.set_qr_status("二维码已过期".into());
+            }
+            // The site wants more than a scan (a new phone gets an SMS check):
+            // finish on its page.
+            "verify" => {
+                ui.set_qr_status("需要验证，请在网页上登录".into());
+                java::show_login(OPEN_LOGIN_JS);
+            }
+            "error" => {
+                log::warn!("{site} qr: {}", v["msg"]);
+                ui.set_qr_expired(true);
+                ui.set_qr_status(format!("获取二维码失败：{}", v["msg"].as_str().unwrap_or("")).into());
+            }
+            _ => {}
+        }
     }
 
     fn qr_reset(&self, status: &str) {
@@ -1818,6 +1891,11 @@ impl App {
     }
 
     fn qr_start(&self) {
+        if self.qr_from_page.get() {
+            self.qr_reset("正在获取二维码…");
+            java::eval_login("window.__nlQr && window.__nlQr.start()");
+            return;
+        }
         self.qr_timer.stop();
         let gen = self.qr_gen.get() + 1;
         self.qr_gen.set(gen);
@@ -1925,6 +2003,9 @@ impl App {
     }
 
     fn qr_close(&self) {
+        if self.qr_from_page.replace(false) {
+            java::close_login();
+        }
         self.qr_timer.stop();
         self.qr_gen.set(self.qr_gen.get() + 1);
         if let Some(ui) = self.ui.upgrade() {
@@ -1937,6 +2018,14 @@ impl App {
     fn qr_save(&self) {
         let text = self.qr_text.borrow().clone();
         let name = format!("NeatLive-{}-login-{}.png", self.qr_site.get(), now_ms() / 1000);
+        if self.qr_from_page.get() {
+            if java::save_picture(&text, &name) {
+                self.toast("已保存到相册，在 App 的扫一扫里从相册选它");
+            } else {
+                self.toast("保存失败，可以直接截图");
+            }
+            return;
+        }
         let Ok(code) = qrcode::QrCode::new(text.as_bytes()) else { return };
         let n = code.width();
         let dark: Vec<u8> = code.to_colors().iter().map(|c| u8::from(*c == qrcode::Color::Dark)).collect();
@@ -1949,6 +2038,10 @@ impl App {
 
     /// The same site's web login instead.
     fn qr_web(&self) {
+        if self.qr_from_page.get() {
+            java::show_login(OPEN_LOGIN_JS);
+            return;
+        }
         let site = self.qr_site.get();
         self.qr_close();
         java::open_login(site, &login_page(site));
@@ -2069,6 +2162,11 @@ impl App {
             Some("login") => {
                 let site = e.get(1).cloned().unwrap_or_default();
                 let cookie = e.get(2).cloned().unwrap_or_default();
+                // The hidden page is done; so is the QR page using it.
+                if self.qr_from_page.get() && self.qr_site.get() == site.as_str() {
+                    self.qr_from_page.set(false);
+                    self.qr_close();
+                }
                 self.login_done(&site, cookie);
             }
             // 扫码登录 picked in a web login.
@@ -2077,6 +2175,8 @@ impl App {
                 Some("douyu") => self.qr_open("douyu"),
                 _ => {}
             },
+            Some("qrimg") => self.qr_page_picture(&e[1], e.get(2).cloned().unwrap_or_default()),
+            Some("qrpage") => self.qr_page_news(&e[1], e.get(2).map_or("", String::as_str)),
             Some("log") => log::info!("java: {}", e[1..].join(" ")),
             _ => {}
         }
@@ -2228,6 +2328,83 @@ const OPEN_LOGIN_JS: &str = r#"(function () {
     var hit = leaves.find(function (e) { return e.textContent.trim() === '登录'; });
     if (hit) hit.click();
   }, 500);
+})();"#;
+
+/// Runs in the hidden page, after the site's own scripts have warmed it up:
+/// asks the site's QR login API (from the page, so its checks see a normal
+/// browser) and reports back through NeatLiveQr.post as JSON lines:
+/// NeatLiveQr.qr(picture), then {t:"scanned"} {t:"expired"} {t:"verify"} {t:"error",msg}.
+/// Once confirmed the page carries the login cookies; the app's cookie watch
+/// finishes from there.
+/// Douyin's own login page: it shows a QR code to a wide window, checks
+/// the scan itself and goes on to the site once confirmed.
+const DOUYIN_QR_URL: &str = "https://www.douyin.com/login_page?service=https%3A%2F%2Fwww.douyin.com";
+
+/// Hands that page's QR code and its state to the app.
+const DOUYIN_QR_JS: &str = r#"(function () {
+  if (window.top !== window || window.__nlQr) return;
+  var say = function (o) { if (window.NeatLiveQr) NeatLiveQr.post(JSON.stringify(o)); };
+  var last = '', state = '', seen = false;
+  function tell(s) { if (s !== state) { state = s; say({ t: s }); } }
+  window.__nlQr = { start: function () { location.reload(); } };
+  setInterval(function () {
+    if (!window.NeatLiveQr || !document.body) return;
+    var body = document.body.innerText;
+    if (/身份验证|安全验证|短信验证/.test(body)) { tell('verify'); return; }
+    var img = Array.prototype.find.call(document.images, function (e) {
+      var b = e.getBoundingClientRect();
+      return (e.src || '').indexOf('data:image') === 0 && b.width >= 100 && Math.abs(b.width - b.height) < 4;
+    });
+    if (!img) return;
+    seen = true;
+    if (img.src !== last) { last = img.src; state = ''; NeatLiveQr.qr(img.src); }
+    var p = img;
+    for (var i = 0; i < 5 && p.parentElement; i++) p = p.parentElement;
+    var text = p.innerText || '';
+    if (/失效|过期|刷新/.test(text)) tell('expired');
+    else if (/扫码成功|已扫码|确认登录|请在手机上确认/.test(text)) tell('scanned');
+  }, 800);
+})();"#;
+
+const KUAISHOU_QR_JS: &str = r#"(function () {
+  if (window.top !== window || window.__nlQr) return;
+  var say = function (o) { if (window.NeatLiveQr) NeatLiveQr.post(JSON.stringify(o)); };
+  var id = 'https://id.kuaishou.com';
+  var sid = 'kuaishou.live.web';
+  var gen = 0;
+  function post(path, body) {
+    return fetch(id + path, { method: 'POST', credentials: 'include', body: new URLSearchParams(body) }).then(function (r) { return r.json(); });
+  }
+  function start() {
+    var g = ++gen;
+    post('/rest/c/infra/ks/qr/start', { sid: sid }).then(function (j) {
+      if (g !== gen) return;
+      if (j.result !== 1 || !j.imageData) { say({ t: 'error', msg: j.error_msg || '没有拿到二维码' }); return; }
+      NeatLiveQr.qr('data:image/png;base64,' + j.imageData);
+      wait(g, j, '/rest/c/infra/ks/qr/scanResult', function () {
+        say({ t: 'scanned' });
+        wait(g, j, '/rest/c/infra/ks/qr/acceptResult', function (a) {
+          say({ t: 'confirmed' });
+          post('/pass/kuaishou/login/qr/callback', { qrToken: a.qrToken, sid: sid }).then(function () {
+            location.reload();
+          }).catch(function (e) { say({ t: 'error', msg: String(e.message || e) }); });
+        });
+      });
+    }).catch(function (e) { if (g === gen) say({ t: 'error', msg: String(e.message || e) }); });
+  }
+  // Both answer once something happens or after a long wait; ask again until the code expires.
+  function wait(g, qr, path, then) {
+    if (g !== gen) return;
+    if (qr.expireTime && Date.now() > qr.expireTime) { say({ t: 'expired' }); return; }
+    post(path, { qrLoginToken: qr.qrLoginToken, qrLoginSignature: qr.qrLoginSignature, sid: sid }).then(function (j) {
+      if (g !== gen) return;
+      if (j.result === 1) { then(j); return; }
+      if (j.result === 707 || /过期|失效/.test(j.error_msg || '')) { say({ t: 'expired' }); return; }
+      setTimeout(function () { wait(g, qr, path, then); }, 1000);
+    }).catch(function () { setTimeout(function () { wait(g, qr, path, then); }, 2000); });
+  }
+  window.__nlQr = { start: start };
+  if (document.cookie.indexOf('userId=') < 0) setTimeout(start, 2500);
 })();"#;
 
 fn login_page(site: &str) -> java::Login {
