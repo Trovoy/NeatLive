@@ -2519,14 +2519,14 @@ impl App {
             }
         }
         set_orientation(&self.android, if on { ORIENTATION_SENSOR_LANDSCAPE } else { ORIENTATION_PORTRAIT });
-        // Fullscreen hides the status bar; the window flag is applied by the
-        // platform on its own thread.
+        // Fullscreen hides the status bar and the gesture bar.
         let full = WindowManagerFlags::FULLSCREEN;
         if on {
             window_flags(&self.android, full, WindowManagerFlags::empty());
         } else {
             window_flags(&self.android, WindowManagerFlags::empty(), full);
         }
+        java::set_immersive(on);
     }
 }
 

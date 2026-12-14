@@ -111,6 +111,51 @@ public class MainActivity extends NativeActivity {
     }
 
     /** Only this window, and only until the app leaves; -1 follows the system again. */
+    // Fullscreen video: the status bar and the gesture bar are hidden; a
+    // swipe from an edge shows them for a moment.
+    private boolean immersive;
+    private int uiBefore;
+
+    public void setImmersive(boolean on) {
+        main.post(() -> {
+            if (immersive == on) return;
+            immersive = on;
+            applyImmersive();
+        });
+    }
+
+    @SuppressWarnings("deprecation")
+    private void applyImmersive() {
+        Window w = getWindow();
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.view.WindowInsetsController c = w.getInsetsController();
+            if (c == null) return;
+            if (immersive) {
+                c.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                c.hide(android.view.WindowInsets.Type.systemBars());
+            } else {
+                c.show(android.view.WindowInsets.Type.systemBars());
+            }
+        } else {
+            View d = w.getDecorView();
+            if (immersive) {
+                uiBefore = d.getSystemUiVisibility();
+                d.setSystemUiVisibility(uiBefore | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+            } else {
+                d.setSystemUiVisibility(uiBefore);
+            }
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        // Back from another app or a dialog: hide the bars again.
+        if (hasFocus && immersive) applyImmersive();
+    }
+
     /** Window flags (WindowManager.LayoutParams.FLAG_*), set on the UI thread. */
     public void setWindowFlags(int add, int remove) {
         main.post(() -> {

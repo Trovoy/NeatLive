@@ -95,6 +95,11 @@ pub fn set_window_flags(add: u32, remove: u32) {
     void_call("setWindowFlags", "(II)V", &[JValue::Int(add as i32), JValue::Int(remove as i32)]);
 }
 
+/// Fullscreen video: hide the status and gesture bars until an edge swipe.
+pub fn set_immersive(on: bool) {
+    void_call("setImmersive", "(Z)V", &[JValue::Bool(on.into())]);
+}
+
 pub fn set_pip_wanted(on: bool) {
     void_call("setPipWanted", "(Z)V", &[JValue::Bool(on.into())]);
 }
