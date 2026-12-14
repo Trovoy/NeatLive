@@ -19,6 +19,17 @@ export struct Card {
     tint: color,
 }
 
+// One row in the follows or history list. live: 0 not known, 1 live, 2 offline.
+export struct Entry {
+    title: string,
+    sub: string,
+    avatar: image,
+    has-avatar: bool,
+    initial: string,
+    tint: color,
+    live: int,
+}
+
 export struct Dm { text: string, color: color, lane: int, start: int }
 export struct Line { user: string, text: string, hue: int, system: bool }
 
@@ -208,6 +219,101 @@ component LiveDot inherits HorizontalLayout {
     Label { text: "直播中"; font-size: root.font-size; ink: Theme.player-text; }
 }
 
+component EntryRow inherits Rectangle {
+    in property <Entry> entry;
+    in property <bool> show-live;
+    callback clicked;
+    height: 68px;
+    ta := TouchArea { clicked => { root.clicked(); } }
+    Rectangle { background: ta.pressed ? Theme.hover : transparent; }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Avatar { size: 44px; source: root.entry.avatar; has-source: root.entry.has-avatar; initial: root.entry.initial; tint: root.entry.tint; }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text { text: root.entry.title; font-size: 15px; font-weight: Theme.w-strong; color: root.show-live && root.entry.live == 2 ? Theme.lite : Theme.text; overflow: elide; }
+            Text { text: root.entry.sub; font-size: 12px; color: Theme.muted; overflow: elide; }
+        }
+        if root.show-live: VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                spacing: 6px;
+                if root.entry.live == 1: VerticalLayout { alignment: center; Rectangle { width: 6px; height: 6px; border-radius: 3px; background: Theme.live; } }
+                Label {
+                    text: root.entry.live == 1 ? "直播中" : root.entry.live == 2 ? "未开播" : "";
+                    font-size: 12px;
+                    ink: root.entry.live == 1 ? Theme.text : Theme.dim;
+                }
+            }
+        }
+    }
+}
+
+// A list page under the header: a summary line with one action, then rows.
+component ListPage inherits Rectangle {
+    in property <[Entry]> rows;
+    in property <bool> show-live;
+    in property <string> summary;
+    in property <string> action;
+    in property <string> action-icon;
+    in property <bool> action-hot;
+    in property <bool> busy;
+    in property <string> empty;
+    in property <length> bottom-space;
+    callback open(int);
+    callback act();
+    Rectangle {
+        y: 0;
+        height: 44px;
+        Text { x: 16px; text: root.summary; font-size: 13px; color: Theme.muted; vertical-alignment: center; }
+        if root.action-icon != "": IconTap {
+            x: parent.width - self.width;
+            height: 44px;
+            d: root.action-icon;
+            size: 18px;
+            ink: root.busy ? Theme.dim : Theme.muted;
+            clicked => { if !root.busy { root.act(); } }
+        }
+        if root.action != "" && root.rows.length > 0: TextButton {
+            x: parent.width - self.width - 8px;
+            text: root.action;
+            ink: root.action-hot ? Theme.accent : Theme.muted;
+            clicked => { root.act(); }
+        }
+    }
+    Flickable {
+        y: 44px;
+        height: parent.height - self.y;
+        content-height: root.rows.length * 68px + root.bottom-space;
+        VerticalLayout {
+            alignment: start;
+            for e[i] in root.rows: EntryRow {
+                entry: e;
+                show-live: root.show-live;
+                clicked => { root.open(i); }
+            }
+        }
+    }
+    if root.rows.length == 0: Text {
+        y: 180px;
+        height: 60px;
+        x: 32px;
+        width: parent.width - 64px;
+        text: root.empty;
+        color: Theme.muted;
+        font-size: 14px;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+}
+
 export component PhoneApp inherits Window {
     // 0 home, 1 room.
     in-out property <int> page;
@@ -239,6 +345,13 @@ export component PhoneApp inherits Window {
     in-out property <int> room-tab;
     in property <string> room-intro;
     in property <string> toast;
+    // Follows and history.
+    in property <[Entry]> follows;
+    in property <string> follow-summary;
+    in property <bool> follows-refreshing;
+    in property <[Entry]> history;
+    in property <bool> followed;
+    property <bool> clear-armed;
     // Set from Rust: the window is wider than tall.
     property <bool> wide: root.width > root.height;
     in-out property <bool> chrome-shown: true;
@@ -267,6 +380,13 @@ export component PhoneApp inherits Window {
     callback set-fullscreen(bool);
     callback clear-chat();
     callback soon(string);
+    callback toggle-follow();
+    callback open-follow(int);
+    callback open-history(int);
+    callback refresh-follows();
+    callback clear-history();
+    callback nav-changed(int);
+    changed nav => { root.clear-armed = false; root.nav-changed(root.nav); }
 
     title: "NeatLive";
     // Transparent in the room while video plays: mpv draws underneath first.
@@ -376,7 +496,39 @@ export component PhoneApp inherits Window {
                     horizontal-alignment: center;
                 }
             }
-            if root.nav != 0: Text {
+            if root.nav == 1: ListPage {
+                y: root.top-inset + 54px;
+                height: parent.height - self.y;
+                rows: root.follows;
+                show-live: true;
+                summary: root.follows-refreshing ? "正在查看谁在直播…" : root.follow-summary;
+                action-icon: root.follows.length > 0 ? Icons.refresh : "";
+                busy: root.follows-refreshing;
+                empty: "还没有关注的主播\n在直播间点「关注」，就会出现在这里";
+                bottom-space: 100px + root.bottom-inset;
+                open(i) => { root.open-follow(i); }
+                act => { root.refresh-follows(); }
+            }
+            if root.nav == 3: ListPage {
+                y: root.top-inset + 54px;
+                height: parent.height - self.y;
+                rows: root.history;
+                summary: root.history.length > 0 ? "最近看过的 " + root.history.length + " 个直播间" : "";
+                action: root.clear-armed ? "确认清空" : "清空";
+                action-hot: root.clear-armed;
+                empty: "还没有观看记录";
+                bottom-space: 100px + root.bottom-inset;
+                open(i) => { root.open-history(i); }
+                act => {
+                    if root.clear-armed { root.clear-armed = false; root.clear-history(); } else { root.clear-armed = true; }
+                }
+            }
+            Timer {
+                interval: 3s;
+                running: root.clear-armed;
+                triggered => { root.clear-armed = false; }
+            }
+            if root.nav == 2 || root.nav == 4: Text {
                 text: "这一页还在做";
                 color: Theme.muted;
                 font-size: 14px;
@@ -524,14 +676,14 @@ export component PhoneApp inherits Window {
                             height: 36px;
                             width: follow.preferred-width + 26px;
                             border-radius: 18px;
-                            background: Theme.accent;
+                            background: root.followed ? Theme.raised : Theme.accent;
                             follow := HorizontalLayout {
                                 x: 12px;
                                 spacing: 4px;
-                                VerticalLayout { alignment: center; Icon { d: Icons.plus; size: 15px; weight: 2.4px; color: Theme.on-accent; } }
-                                Label { text: "关注"; font-size: 14px; font-weight: Theme.w-strong; ink: Theme.on-accent; }
+                                VerticalLayout { alignment: center; Icon { d: root.followed ? Icons.check : Icons.plus; size: 15px; weight: 2.4px; color: root.followed ? Theme.lite : Theme.on-accent; } }
+                                Label { text: root.followed ? "已关注" : "关注"; font-size: 14px; font-weight: Theme.w-strong; ink: root.followed ? Theme.lite : Theme.on-accent; }
                             }
-                            TouchArea { clicked => { root.soon("关注"); } }
+                            TouchArea { clicked => { root.toggle-follow(); } }
                         }
                     }
                 }
@@ -655,9 +807,9 @@ export component PhoneApp inherits Window {
                                 height: 32px;
                                 width: lf.width + 24px;
                                 border-radius: 8px;
-                                background: Theme.accent;
-                                lf := Label { text: "关注"; font-size: 13px; font-weight: Theme.w-strong; ink: Theme.on-accent; }
-                                TouchArea { clicked => { root.soon("关注"); } }
+                                background: root.followed ? #FFFFFF1F : Theme.accent;
+                                lf := Label { text: root.followed ? "已关注" : "关注"; font-size: 13px; font-weight: Theme.w-strong; ink: root.followed ? Theme.player-text : Theme.on-accent; }
+                                TouchArea { clicked => { root.toggle-follow(); } }
                             }
                         }
                     }

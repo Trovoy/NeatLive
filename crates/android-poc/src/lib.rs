@@ -8,7 +8,7 @@
 #![cfg(target_os = "android")]
 
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -18,6 +18,7 @@ use live_core::{DanmakuEvent, LiveMessage, LivePlayQuality, LiveRoomDetail, Live
 use mpv_player::{Event, Player};
 use neat_shared::fmt::{format_online, name_hue, short_name, tint_for};
 use neat_shared::images;
+use neat_shared::store::{now_secs, Follow, HistoryEntry, Store};
 use slint::android::android_activity::WindowManagerFlags;
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 
@@ -75,6 +76,18 @@ struct App {
     player: Rc<RefCell<Option<Player>>>,
     pending: RefCell<Option<(String, Vec<(String, String)>)>>,
     toast_timer: slint::Timer,
+    // Saved data.
+    store: RefCell<Store>,
+    /// The open room: its site id and what we knew when opening it.
+    current: RefCell<Option<(String, LiveRoomItem)>>,
+    follow_rows: Rc<VecModel<Entry>>,
+    /// The follows in the order shown (live first).
+    follow_order: RefCell<Vec<Follow>>,
+    /// Per (site, room): live or not, and the current title.
+    follow_state: RefCell<HashMap<(String, String), (bool, String)>>,
+    follows_gen: Arc<AtomicU64>,
+    history_rows: Rc<VecModel<Entry>>,
+    rows_gen: Arc<AtomicU64>,
 }
 
 #[unsafe(no_mangle)]
@@ -90,6 +103,7 @@ fn android_main(android: slint::android::AndroidApp) {
         ui.global::<Theme>().set_ui_font(family.into());
     }
     let sites = live_core::all_sites();
+    let data_dir = android.internal_data_path();
     let app = Rc::new(App {
         ui: ui.as_weak(),
         android,
@@ -109,6 +123,17 @@ fn android_main(android: slint::android::AndroidApp) {
         player: Rc::default(),
         pending: RefCell::default(),
         toast_timer: slint::Timer::default(),
+        store: RefCell::new(match data_dir {
+            Some(dir) => Store::load_in(&dir),
+            None => Store::in_memory(),
+        }),
+        current: RefCell::default(),
+        follow_rows: Rc::new(VecModel::default()),
+        follow_order: RefCell::default(),
+        follow_state: RefCell::default(),
+        follows_gen: Arc::default(),
+        history_rows: Rc::new(VecModel::default()),
+        rows_gen: Arc::default(),
         sites,
     });
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
@@ -119,6 +144,9 @@ fn android_main(android: slint::android::AndroidApp) {
     ui.set_danmaku(app.dm.clone().into());
     ui.set_chat(app.chat.clone().into());
     ui.set_home_status("正在加载…".into());
+    ui.set_follows(app.follow_rows.clone().into());
+    ui.set_history(app.history_rows.clone().into());
+    neat_shared::store::set_reporter(|msg| on_ui(move |app| app.toast(&msg)));
 
     let a = app.clone();
     ui.on_select_site(move |_| a.load_home(true));
@@ -144,6 +172,29 @@ fn android_main(android: slint::android::AndroidApp) {
     ui.on_clear_chat(move || {
         a.chat.clear();
         a.held.borrow_mut().clear();
+    });
+    let a = app.clone();
+    ui.on_toggle_follow(move || a.toggle_follow());
+    let a = app.clone();
+    ui.on_open_follow(move |i| a.open_follow(i as usize));
+    let a = app.clone();
+    ui.on_open_history(move |i| a.open_history(i as usize));
+    let a = app.clone();
+    ui.on_refresh_follows(move || a.refresh_follow_status());
+    let a = app.clone();
+    ui.on_clear_history(move || {
+        a.store.borrow_mut().clear_history();
+        a.rebuild_history();
+        a.toast("观看记录已清空");
+    });
+    let a = app.clone();
+    ui.on_nav_changed(move |n| match n {
+        1 => {
+            a.rebuild_follows();
+            a.refresh_follow_status();
+        }
+        3 => a.rebuild_history(),
+        _ => {}
     });
     let a = app.clone();
     ui.on_soon(move |what| a.toast(&format!("{what}还在做")));
@@ -281,8 +332,43 @@ impl App {
 
     fn open_room(&self, i: usize) {
         let Some(item) = self.items.borrow().get(i).cloned() else { return };
+        self.open(self.site(), item);
+    }
+
+    fn open_follow(&self, i: usize) {
+        let Some(f) = self.follow_order.borrow().get(i).cloned() else { return };
+        let title = self.follow_state.borrow().get(&(f.site.clone(), f.room_id.clone())).map(|s| s.1.clone()).unwrap_or_default();
+        self.open_saved(&f.site, &f.room_id, &f.user_name, &title, &f.avatar, "");
+    }
+
+    fn open_history(&self, i: usize) {
+        let Some(h) = self.store.borrow().data.history.get(i).cloned() else { return };
+        self.open_saved(&h.site, &h.room_id, &h.user_name, &h.title, &h.avatar, &h.cover);
+    }
+
+    fn open_saved(&self, site: &str, room_id: &str, user: &str, title: &str, avatar: &str, cover: &str) {
+        let Some(s) = self.sites.iter().find(|s| s.id() == site).cloned() else {
+            self.toast("这个平台还不支持");
+            return;
+        };
+        self.open(
+            s,
+            LiveRoomItem {
+                room_id: room_id.into(),
+                title: title.into(),
+                cover: cover.into(),
+                user_name: user.into(),
+                avatar: avatar.into(),
+                online: 0,
+                area: String::new(),
+            },
+        );
+    }
+
+    fn open(&self, site: Arc<dyn LiveSite>, item: LiveRoomItem) {
         let Some(ui) = self.ui.upgrade() else { return };
-        let site = self.site();
+        *self.current.borrow_mut() = Some((site.id().to_string(), item.clone()));
+        ui.set_followed(self.store.borrow().is_following(site.id(), &item.room_id));
         let gen = self.room_gen.fetch_add(1, Ordering::SeqCst) + 1;
         self.dm.clear();
         self.chat.clear();
@@ -349,6 +435,20 @@ impl App {
                             app.toast(n);
                         }
                         let headers: Vec<(String, String)> = p.headers.into_iter().collect();
+                        app.store.borrow_mut().record_history(HistoryEntry {
+                            site: site.id().to_string(),
+                            room_id: d.room_id.clone(),
+                            user_name: d.user_name.clone(),
+                            title: d.title.clone(),
+                            avatar: d.user_avatar.clone(),
+                            cover: d.cover.clone(),
+                            watched_at: now_secs(),
+                        });
+                        if let Some((_, cur)) = app.current.borrow_mut().as_mut() {
+                            cur.user_name = d.user_name.clone();
+                            cur.avatar = d.user_avatar.clone();
+                            cur.title = d.title.clone();
+                        }
                         app.start_danmaku(&site, &d, gen);
                         *app.room.borrow_mut() = Some(Room { site, detail: d, qualities: qs, urls: p.urls, headers });
                         app.play_line(0);
@@ -466,7 +566,186 @@ impl App {
         }
     }
 
+    fn toggle_follow(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let Some((site, item)) = self.current.borrow().clone() else { return };
+        let on = self.store.borrow_mut().toggle_follow(Follow {
+            site,
+            room_id: item.room_id,
+            user_name: item.user_name,
+            avatar: item.avatar,
+            added_at: now_secs(),
+            tag: String::new(),
+        });
+        ui.set_followed(on);
+        self.toast(if on { "已关注" } else { "已取消关注" });
+        self.rebuild_follows();
+    }
+
+    // ---------- Follows and history ----------
+
+    /// Lists the follows: live first, then not yet known, then offline,
+    /// each in the order they were followed.
+    fn rebuild_follows(&self) {
+        let state = self.follow_state.borrow();
+        let mut order = self.store.borrow().data.follows.clone();
+        let rank = |f: &Follow| match state.get(&(f.site.clone(), f.room_id.clone())) {
+            Some((true, _)) => 0,
+            None => 1,
+            Some((false, _)) => 2,
+        };
+        order.sort_by_key(|f| rank(f));
+        let rows: Vec<Entry> = order
+            .iter()
+            .map(|f| {
+                let st = state.get(&(f.site.clone(), f.room_id.clone()));
+                let title = st.map(|s| s.1.clone()).filter(|t| !t.is_empty());
+                Entry {
+                    title: f.user_name.clone().into(),
+                    sub: match title {
+                        Some(t) => format!("{} · {t}", short_name(&f.site)),
+                        None => short_name(&f.site).to_string(),
+                    }
+                    .into(),
+                    initial: initial(&f.user_name).into(),
+                    tint: tint_for(&f.user_name),
+                    live: match st {
+                        Some((true, _)) => 1,
+                        Some((false, _)) => 2,
+                        None => 0,
+                    },
+                    ..Default::default()
+                }
+            })
+            .collect();
+        let live = rows.iter().filter(|r| r.live == 1).count();
+        if let Some(ui) = self.ui.upgrade() {
+            let summary = if order.is_empty() { String::new() } else { format!("{} 个关注 · {live} 个在播", order.len()) };
+            ui.set_follow_summary(summary.into());
+        }
+        let avatars: Vec<String> = order.iter().map(|f| f.avatar.clone()).collect();
+        drop(state);
+        *self.follow_order.borrow_mut() = order;
+        self.follow_rows.set_vec(rows);
+        self.load_row_avatars(true, avatars);
+    }
+
+    fn rebuild_history(&self) {
+        let now = now_secs();
+        let list = self.store.borrow().data.history.clone();
+        let rows: Vec<Entry> = list
+            .iter()
+            .map(|h| Entry {
+                title: if h.title.is_empty() { h.user_name.clone() } else { h.title.clone() }.into(),
+                sub: format!("{} · {} · {}", h.user_name, short_name(&h.site), ago(now - h.watched_at)).into(),
+                initial: initial(&h.user_name).into(),
+                tint: tint_for(&h.user_name),
+                ..Default::default()
+            })
+            .collect();
+        self.history_rows.set_vec(rows);
+        self.load_row_avatars(false, list.into_iter().map(|h| h.avatar).collect());
+    }
+
+    fn load_row_avatars(&self, follows: bool, urls: Vec<String>) {
+        let gen = self.rows_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        for (i, url) in urls.into_iter().enumerate() {
+            if url.is_empty() {
+                continue;
+            }
+            rt().spawn(async move {
+                let Some(px) = images::load(&url, 132).await else { return };
+                on_ui(move |app| {
+                    if app.rows_gen.load(Ordering::SeqCst) != gen {
+                        return;
+                    }
+                    let rows = if follows { &app.follow_rows } else { &app.history_rows };
+                    if let Some(mut e) = rows.row_data(i) {
+                        e.avatar = Image::from_rgba8(px);
+                        e.has_avatar = true;
+                        rows.set_row_data(i, e);
+                    }
+                });
+            });
+        }
+    }
+
+    /// Asks each site whether the followed rooms are live, six at a time,
+    /// and keeps fresher names and avatars.
+    fn refresh_follow_status(&self) {
+        let follows = self.store.borrow().data.follows.clone();
+        if follows.is_empty() {
+            return;
+        }
+        let gen = self.follows_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_follows_refreshing(true);
+        }
+        let sites = self.sites.clone();
+        rt().spawn(async move {
+            let mut results = Vec::new();
+            for chunk in follows.chunks(6) {
+                let mut set = tokio::task::JoinSet::new();
+                for f in chunk {
+                    let Some(site) = sites.iter().find(|s| s.id() == f.site).cloned() else { continue };
+                    let (site_id, room_id) = (f.site.clone(), f.room_id.clone());
+                    set.spawn(async move {
+                        let d = site.room_detail(&room_id).await.ok();
+                        let live = match &d {
+                            Some(d) => Some(d.status),
+                            None => site.live_status(&room_id).await.ok(),
+                        };
+                        (site_id, room_id, live, d.map(|d| (d.title, d.user_name, d.user_avatar)))
+                    });
+                }
+                while let Some(r) = set.join_next().await {
+                    if let Ok(r) = r {
+                        results.push(r);
+                    }
+                }
+            }
+            on_ui(move |app| {
+                if app.follows_gen.load(Ordering::SeqCst) != gen {
+                    return;
+                }
+                {
+                    let mut state = app.follow_state.borrow_mut();
+                    let mut store = app.store.borrow_mut();
+                    let mut changed = false;
+                    for (site, room, live, info) in results {
+                        let title = info.as_ref().map(|i| i.0.clone()).unwrap_or_default();
+                        if let Some(live) = live {
+                            state.insert((site.clone(), room.clone()), (live, title));
+                        }
+                        let Some((_, name, avatar)) = info else { continue };
+                        if let Some(f) = store.data.follows.iter_mut().find(|f| f.site == site && f.room_id == room) {
+                            if !name.is_empty() && f.user_name != name {
+                                f.user_name = name;
+                                changed = true;
+                            }
+                            if !avatar.is_empty() && f.avatar != avatar {
+                                f.avatar = avatar;
+                                changed = true;
+                            }
+                        }
+                    }
+                    if changed {
+                        store.save();
+                    }
+                }
+                if let Some(ui) = app.ui.upgrade() {
+                    ui.set_follows_refreshing(false);
+                }
+                app.rebuild_follows();
+            });
+        });
+    }
+
     fn leave_room(&self) {
+        self.current.borrow_mut().take();
+        if self.ui.upgrade().is_some_and(|u| u.get_nav() == 3) {
+            self.rebuild_history();
+        }
         self.room_gen.fetch_add(1, Ordering::SeqCst);
         if let Some(t) = self.danmaku_task.borrow_mut().take() {
             t.abort();
@@ -757,6 +1036,30 @@ fn meta(site: &str, area: &str, online: i64) -> String {
         parts.push(format!("{o} 人气"));
     }
     parts.join(" · ")
+}
+
+/// How long ago, as a phone says it: 刚刚, 5 分钟前, 3 小时前, 2 天前, then
+/// the date (12-03).
+fn ago(secs: i64) -> String {
+    match secs {
+        s if s < 60 => "刚刚".into(),
+        s if s < 3600 => format!("{} 分钟前", s / 60),
+        s if s < 86400 => format!("{} 小时前", s / 3600),
+        s if s < 7 * 86400 => format!("{} 天前", s / 86400),
+        s => {
+            // Civil date from days since 1970 (Howard Hinnant's algorithm), UTC+8.
+            let days = (now_secs() - s + 8 * 3600).div_euclid(86400);
+            let z = days + 719_468;
+            let era = z.div_euclid(146_097);
+            let doe = z - era * 146_097;
+            let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+            let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+            let mp = (5 * doy + 2) / 153;
+            let d = doy - (153 * mp + 2) / 5 + 1;
+            let m = if mp < 10 { mp + 3 } else { mp - 9 };
+            format!("{m:02}-{d:02}")
+        }
+    }
 }
 
 fn initial(name: &str) -> String {
