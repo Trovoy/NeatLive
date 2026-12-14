@@ -88,6 +88,13 @@ pub fn take_event() -> Option<Vec<String>> {
     .map(|s| s.split('\t').map(str::to_string).collect())
 }
 
+/// WindowManager.LayoutParams flags. Through Java, not android-activity:
+/// its setter takes a lock that input delivery holds, so calling it while
+/// a key or tap is handled (leaving a room with the back gesture) hangs.
+pub fn set_window_flags(add: u32, remove: u32) {
+    void_call("setWindowFlags", "(II)V", &[JValue::Int(add as i32), JValue::Int(remove as i32)]);
+}
+
 pub fn set_pip_wanted(on: bool) {
     void_call("setPipWanted", "(Z)V", &[JValue::Bool(on.into())]);
 }

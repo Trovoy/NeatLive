@@ -111,6 +111,15 @@ public class MainActivity extends NativeActivity {
     }
 
     /** Only this window, and only until the app leaves; -1 follows the system again. */
+    /** Window flags (WindowManager.LayoutParams.FLAG_*), set on the UI thread. */
+    public void setWindowFlags(int add, int remove) {
+        main.post(() -> {
+            Window w = getWindow();
+            w.clearFlags(remove);
+            w.addFlags(add);
+        });
+    }
+
     public void setBrightness(float b) {
         main.post(() -> {
             Window w = getWindow();

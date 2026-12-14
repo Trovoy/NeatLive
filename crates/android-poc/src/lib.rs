@@ -2530,12 +2530,10 @@ impl App {
     }
 }
 
-/// Window flags are set from another thread: android-activity holds
-/// a lock while it delivers input, and setting them inside a tap handler
-/// would wait on that same lock forever. Elsewhere it waits its turn.
-fn window_flags(app: &slint::android::AndroidApp, add: WindowManagerFlags, remove: WindowManagerFlags) {
-    let app = app.clone();
-    std::thread::spawn(move || app.set_window_flags(add, remove));
+/// Window flags go through Java (see java::set_window_flags): android-activity's
+/// own setter deadlocks against input delivery.
+fn window_flags(_app: &slint::android::AndroidApp, add: WindowManagerFlags, remove: WindowManagerFlags) {
+    java::set_window_flags(add.bits(), remove.bits());
 }
 
 // ActivityInfo.SCREEN_ORIENTATION_*.
