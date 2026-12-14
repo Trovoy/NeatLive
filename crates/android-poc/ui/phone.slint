@@ -104,7 +104,9 @@ component PhoneCard inherits Rectangle {
     in property <Card> card;
     callback clicked;
     height: cov.height + 8px + 34px;
-    TouchArea { clicked => { root.clicked(); } }
+    ta := TouchArea { clicked => { root.clicked(); } }
+    transform-scale: ta.pressed ? 0.97 : 1;
+    animate transform-scale { duration: 140ms; easing: ease-out; }
     cov := Rectangle {
         y: 0;
         height: root.width * 9 / 16;
@@ -372,6 +374,7 @@ component AreaTileView inherits Rectangle {
     border-radius: 12px;
     ta := TouchArea { clicked => { root.clicked(); } }
     background: ta.pressed ? Theme.hover : transparent;
+    animate background { duration: 120ms; }
     VerticalLayout {
         alignment: center;
         spacing: 8px;
@@ -496,7 +499,7 @@ component SettingRow inherits Rectangle {
             }
         }
     }
-    Rectangle { background: ta.pressed ? Theme.hover : transparent; }
+    Rectangle { background: ta.pressed ? Theme.hover : transparent; animate background { duration: 120ms; } }
     if !root.first: Rectangle { y: 0; height: 1px; background: #FFFFFF0D; }
     HorizontalLayout {
         padding-left: 14px;
@@ -560,7 +563,7 @@ component ActionRow inherits Rectangle {
     callback clicked;
     height: 52px;
     ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
-    Rectangle { background: ta.pressed ? Theme.hover : transparent; }
+    Rectangle { background: ta.pressed ? Theme.hover : transparent; animate background { duration: 120ms; } }
     if !root.first: Rectangle { y: 0; height: 1px; background: #FFFFFF0D; }
     HorizontalLayout {
         padding-left: 14px;
@@ -616,7 +619,7 @@ component EntryRow inherits Rectangle {
         running: false;
         triggered => { self.running = false; root.long = true; root.held(); }
     }
-    Rectangle { background: ta.pressed ? Theme.hover : transparent; }
+    Rectangle { background: ta.pressed ? Theme.hover : transparent; animate background { duration: 120ms; } }
     HorizontalLayout {
         padding-left: 16px;
         padding-right: 16px;
@@ -787,12 +790,20 @@ component Segmented inherits Rectangle {
     border-width: 1px;
     border-color: #FFFFFF14;
     background: Theme.bg;
+    property <length> seg-w: (root.width - 6px - 2px * (root.options.length - 1)) / max(1, root.options.length);
+    Rectangle {
+        x: 3px + root.index * (root.seg-w + 2px);
+        y: 3px;
+        width: root.seg-w;
+        height: root.height - 6px;
+        border-radius: 7px;
+        background: Theme.raised;
+        animate x { duration: 220ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+    }
     HorizontalLayout {
         padding: 3px;
         spacing: 2px;
         for o[i] in root.options: Rectangle {
-            border-radius: 7px;
-            background: i == root.index ? Theme.raised : transparent;
             Label {
                 text: o;
                 font-size: 13px;
@@ -833,6 +844,7 @@ component SheetItem inherits Rectangle {
     height: 46px;
     border-radius: 8px;
     background: root.selected ? Theme.accent-soft : ta.pressed ? Theme.hover : transparent;
+    animate background { duration: 120ms; }
     ta := TouchArea { clicked => { root.clicked(); } }
     HorizontalLayout {
         padding-left: 12px;
@@ -897,6 +909,18 @@ export component PhoneApp inherits Window {
     // 1 quality, 2 block a user, 3 about, 4 log out, 5 弹幕设置,
     // 6 move a follow, 7 new group, 8 incoming sync.
     in-out property <int> sheet;
+    // The sheet on screen, kept while it animates away.
+    property <int> sheet-shown;
+    // The toast's text, kept while it fades out.
+    property <string> toast-text;
+    changed toast => { if root.toast != "" { root.toast-text = root.toast; } }
+    property <int> group-ticket;
+    changed sheet => {
+        if root.sheet != 0 {
+            if root.sheet == 7 && root.sheet-shown == 7 { root.group-ticket += 1; }
+            root.sheet-shown = root.sheet;
+        }
+    }
     in-out property <string> block-name;
     // Accounts.
     in property <[string]> accounts: ["未登录", "未登录", "未登录", "未登录"];
@@ -1121,6 +1145,10 @@ export component PhoneApp inherits Window {
         // ---------------- Home ----------------
         if root.page == 0: Rectangle {
             background: Theme.bg;
+            // Fades back in when a page on top closes.
+            opacity: 0;
+            init => { self.opacity = 1; }
+            animate opacity { duration: 180ms; easing: ease-out; }
             // Header: title and search.
             Rectangle {
                 y: root.top-inset;
@@ -1160,6 +1188,7 @@ export component PhoneApp inherits Window {
                 }
             }
             if root.nav == 0: homebody := Rectangle {
+                opacity: 0; init => { self.opacity = 1; } animate opacity { duration: 160ms; easing: ease-out; }
                 y: root.top-inset + 54px;
                 height: parent.height - self.y;
                 // Platform tabs.
@@ -1210,6 +1239,7 @@ export component PhoneApp inherits Window {
                 }
             }
             if root.nav == 1: ListPage {
+                opacity: 0; init => { self.opacity = 1; } animate opacity { duration: 160ms; easing: ease-out; }
                 y: root.top-inset + 54px;
                 height: parent.height - self.y;
                 rows: root.follows;
@@ -1227,6 +1257,7 @@ export component PhoneApp inherits Window {
                 act => { root.refresh-follows(); }
             }
             if root.nav == 3: ListPage {
+                opacity: 0; init => { self.opacity = 1; } animate opacity { duration: 160ms; easing: ease-out; }
                 y: root.top-inset + 54px;
                 height: parent.height - self.y;
                 rows: root.history;
@@ -1247,6 +1278,7 @@ export component PhoneApp inherits Window {
             }
             // 分类: the areas of one platform, by group.
             if root.nav == 2 && root.area == "": catbody := Rectangle {
+                opacity: 0; init => { self.opacity = 1; } animate opacity { duration: 160ms; easing: ease-out; }
                 y: root.top-inset + 54px;
                 height: parent.height - self.y;
                 property <length> tw: (self.width - 24px) / 4;
@@ -1306,6 +1338,7 @@ export component PhoneApp inherits Window {
                 background: Theme.border;
             }
             if root.nav == 2 && root.area != "": CardGrid {
+                opacity: 0; init => { self.opacity = 1; } animate opacity { duration: 160ms; easing: ease-out; }
                 y: root.top-inset + 66px;
                 height: parent.height - self.y;
                 cards: root.area-cards;
@@ -1317,6 +1350,7 @@ export component PhoneApp inherits Window {
             }
             // 我的: accounts, danmaku, playback, data.
             if root.nav == 4: Flickable {
+                opacity: 0; init => { self.opacity = 1; } animate opacity { duration: 160ms; easing: ease-out; }
                 y: root.top-inset + 48px;
                 height: parent.height - self.y;
                 content-height: me-list.preferred-height + 110px + root.bottom-inset;
@@ -1420,8 +1454,13 @@ export component PhoneApp inherits Window {
         // ---------------- Search ----------------
         if root.page == 2: Rectangle {
             background: Theme.bg;
+            // Slides in from the right.
+            x: root.width * 0.3;
+            opacity: 0;
+            animate x { duration: 280ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+            animate opacity { duration: 180ms; easing: ease-out; }
             // Typing starts at once on a fresh search; back from a room, the results stay in view.
-            init => { if root.search-text == "" { input.focus(); } }
+            init => { self.x = 0; self.opacity = 1; if root.search-text == "" { input.focus(); } }
             // Back and the search box.
             Rectangle {
                 y: root.top-inset;
@@ -1554,6 +1593,12 @@ export component PhoneApp inherits Window {
         // ---------------- 屏蔽词 ----------------
         if root.page == 3: Rectangle {
             background: Theme.bg;
+            // Slides in from the right.
+            x: root.width * 0.3;
+            opacity: 0;
+            animate x { duration: 280ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+            animate opacity { duration: 180ms; easing: ease-out; }
+            init => { self.x = 0; self.opacity = 1; }
             Rectangle {
                 y: root.top-inset;
                 height: 48px;
@@ -1733,6 +1778,12 @@ export component PhoneApp inherits Window {
         // ---------------- 局域网同步 ----------------
         if root.page == 5: Rectangle {
             background: Theme.bg;
+            // Slides in from the right.
+            x: root.width * 0.3;
+            opacity: 0;
+            animate x { duration: 280ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+            animate opacity { duration: 180ms; easing: ease-out; }
+            init => { self.x = 0; self.opacity = 1; }
             TouchArea { }
             Rectangle {
                 y: root.top-inset;
@@ -1768,10 +1819,16 @@ export component PhoneApp inherits Window {
                             height: 216px;
                             source: root.qr-image;
                             image-rendering: pixelated;
-                            opacity: root.qr-expired ? 0.15 : 1;
+                            property <float> seen: 0;
+                            init => { self.seen = 1; }
+                            animate seen { duration: 220ms; easing: ease-out; }
+                            opacity: self.seen * (root.qr-expired ? 0.15 : 1);
                         }
                         if !root.qr-ready && !root.qr-expired: Text { text: "正在获取…"; font-size: 13px; color: #8A8D96; }
                         if root.qr-expired: Rectangle {
+                            opacity: 0;
+                            init => { self.opacity = 1; }
+                            animate opacity { duration: 220ms; easing: ease-out; }
                             VerticalLayout {
                                 alignment: center;
                                 spacing: 10px;
@@ -1837,6 +1894,12 @@ export component PhoneApp inherits Window {
         // ---------------- 账号信息 ----------------
         if root.page == 6: Rectangle {
             background: Theme.bg;
+            // Slides in from the right.
+            x: root.width * 0.3;
+            opacity: 0;
+            animate x { duration: 280ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+            animate opacity { duration: 180ms; easing: ease-out; }
+            init => { self.x = 0; self.opacity = 1; }
             TouchArea { }
             Rectangle {
                 y: root.top-inset;
@@ -1935,6 +1998,12 @@ export component PhoneApp inherits Window {
         }
         if root.page == 4: Rectangle {
             background: Theme.bg;
+            // Slides in from the right.
+            x: root.width * 0.3;
+            opacity: 0;
+            animate x { duration: 280ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+            animate opacity { duration: 180ms; easing: ease-out; }
+            init => { self.x = 0; self.opacity = 1; }
             Rectangle {
                 y: root.top-inset;
                 height: 48px;
@@ -2065,6 +2134,9 @@ export component PhoneApp inherits Window {
         }
 
         if root.page == 1: Rectangle {
+            opacity: 0;
+            init => { self.opacity = 1; }
+            animate opacity { duration: 200ms; easing: ease-out; }
             // Black behind the status bar and the video in portrait.
             Rectangle {
                 y: 0;
@@ -2173,7 +2245,10 @@ export component PhoneApp inherits Window {
                     }
                 }
                 // Portrait overlay: back on top, controls along the bottom.
-                if !root.wide && root.chrome-shown: Rectangle {
+                Rectangle {
+                    opacity: root.chrome-shown ? 1 : 0;
+                    visible: !root.wide && self.opacity > 0.01;
+                    animate opacity { duration: 180ms; easing: ease-out; }
                     Rectangle {
                         y: 0;
                         height: 52px;
@@ -2422,7 +2497,10 @@ export component PhoneApp inherits Window {
             }
 
             // Landscape: two floating bars over the video.
-            if root.wide && root.chrome-shown && !root.pip: Rectangle {
+            Rectangle {
+                opacity: root.chrome-shown ? 1 : 0;
+                visible: root.wide && !root.pip && self.opacity > 0.01;
+                animate opacity { duration: 180ms; easing: ease-out; }
                 property <length> bar-w: min(660px, self.width - 48px);
                 LitSurface {
                     x: (parent.width - self.width) / 2;
@@ -2481,7 +2559,7 @@ export component PhoneApp inherits Window {
                         DanmakuBadge { on: root.dm-on; clicked => { root.dm-on = !root.dm-on; } }
                         IconTap { d: Icons.dm-settings; size: 19px; ink: Theme.player-text; clicked => { root.sheet = 5; } }
                     }
-                    right := HorizontalLayout {
+                    right-group := HorizontalLayout {
                         x: parent.width - 10px - self.preferred-width;
                         width: self.preferred-width;
                         spacing: 2px;
@@ -2509,11 +2587,17 @@ export component PhoneApp inherits Window {
                 // Menus open upward from their chip.
                 if root.menu != 0: pop := PopoverSurface {
                     property <int> n: root.menu == 1 ? root.qualities.length : root.line-count;
+                    // Rises out of its chip.
+                    property <length> rise: 8px;
+                    init => { self.rise = 0; self.opacity = 1; }
+                    opacity: 0;
+                    animate rise { duration: 180ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+                    animate opacity { duration: 140ms; easing: ease-out; }
                     width: 150px;
                     height: 12px + self.n * 38px;
                     radius: 12px;
                     x: (root.menu == 1 ? q.absolute-position.x + q.width / 2 : l.absolute-position.x + l.width / 2) - self.width / 2;
-                    y: bar.y - 8px - self.height;
+                    y: bar.y - 8px - self.height + self.rise;
                     VerticalLayout {
                         padding: 6px;
                         for i in pop.n: it := Rectangle {
@@ -2549,13 +2633,20 @@ export component PhoneApp inherits Window {
 
         // Toast.
         // ---------------- Bottom sheet: quality, block a user, about ----------------
-        if root.sheet != 0 && !root.pip: Rectangle {
+        // Kept while it fades and slides away; sheet-shown holds what it showed.
+        Rectangle {
+            property <bool> on: root.sheet != 0 && !root.pip;
             background: #0000008C;
+            opacity: self.on ? 1 : 0;
+            visible: self.opacity > 0.01;
+            animate opacity { duration: 200ms; easing: ease-out; }
             TouchArea { clicked => { root.sheet = 0; } }
             LitSurface {
                 x: (parent.width - self.width) / 2;
                 // Typing a group name: up top, clear of the keyboard.
-                y: root.sheet == 7 ? root.top-inset + 56px : parent.height - root.bottom-inset - (root.wide ? 8px : 14px) - self.height;
+                y: (root.sheet-shown == 7 ? root.top-inset + 56px : parent.height - root.bottom-inset - (root.wide ? 8px : 14px) - self.height)
+                    + (parent.on ? 0px : 56px);
+                animate y { duration: 260ms; easing: cubic-bezier(0.2, 0, 0, 1); }
                 width: min(parent.width - 28px, 460px);
                 height: sheet-col.preferred-height;
                 radius: 16px;
@@ -2572,13 +2663,13 @@ export component PhoneApp inherits Window {
                         padding-right: 12px;
                         Text {
                             height: 44px;
-                            text: root.sheet == 1 ? "默认清晰度"
-                                : root.sheet == 2 ? "屏蔽用户「" + root.block-name + "」？"
-                                : root.sheet == 4 ? "退出" + ["哔哩哔哩", "斗鱼", "抖音", "快手"][root.logout-site] + "账号？"
-                                : root.sheet == 5 ? "弹幕设置"
-                                : root.sheet == 6 ? "把「" + root.move-name + "」移到"
-                                : root.sheet == 7 ? "新建分组"
-                                : root.sheet == 8 ? root.offer-title
+                            text: root.sheet-shown == 1 ? "默认清晰度"
+                                : root.sheet-shown == 2 ? "屏蔽用户「" + root.block-name + "」？"
+                                : root.sheet-shown == 4 ? "退出" + ["哔哩哔哩", "斗鱼", "抖音", "快手"][root.logout-site] + "账号？"
+                                : root.sheet-shown == 5 ? "弹幕设置"
+                                : root.sheet-shown == 6 ? "把「" + root.move-name + "」移到"
+                                : root.sheet-shown == 7 ? "新建分组"
+                                : root.sheet-shown == 8 ? root.offer-title
                                 : "NeatLive " + root.version;
                             font-size: 15px;
                             font-weight: Theme.w-strong;
@@ -2587,7 +2678,7 @@ export component PhoneApp inherits Window {
                             overflow: elide;
                         }
                     }
-                    if root.sheet == 1: VerticalLayout {
+                    if root.sheet-shown == 1: VerticalLayout {
                         spacing: 2px;
                         for name[i] in ["最高", "中等", "最低"]: Rectangle {
                             height: 46px;
@@ -2627,7 +2718,7 @@ export component PhoneApp inherits Window {
                             }
                         }
                     }
-                    if root.sheet == 2: VerticalLayout {
+                    if root.sheet-shown == 2: VerticalLayout {
                         spacing: 10px;
                         HorizontalLayout {
                             padding-left: 12px;
@@ -2663,14 +2754,14 @@ export component PhoneApp inherits Window {
                             }
                         }
                     }
-                    if root.sheet == 4: VerticalLayout {
+                    if root.sheet-shown == 4: VerticalLayout {
                         SheetButtons {
                             yes: "退出";
                             danger: true;
                             answered(yes) => { root.sheet = 0; if yes { root.logout(root.logout-site); } }
                         }
                     }
-                    if root.sheet == 5: VerticalLayout {
+                    if root.sheet-shown == 5: VerticalLayout {
                         PhoneSlider {
                             label: "字号";
                             minimum: 12;
@@ -2709,7 +2800,7 @@ export component PhoneApp inherits Window {
                         SheetSwitch { label: "描边"; hint: "亮画面上更好认"; checked <=> root.dm-stroke; toggled => { root.dm-changed(); } }
                         SheetSwitch { label: "进直播间时显示弹幕"; checked <=> root.dm-auto; toggled => { root.dm-changed(); } }
                     }
-                    if root.sheet == 6: VerticalLayout {
+                    if root.sheet-shown == 6: VerticalLayout {
                         spacing: 2px;
                         for t[i] in root.tags: SheetItem {
                             text: t;
@@ -2725,7 +2816,7 @@ export component PhoneApp inherits Window {
                         SheetItem { text: "新建分组"; d: MeIcons.plus; ink: Theme.lite; clicked => { root.group-draft = ""; root.sheet = 7; } }
                         SheetItem { text: "取消关注"; ink: #FF7A7F; clicked => { root.sheet = 0; root.unfollow-held(); } }
                     }
-                    if root.sheet == 7: HorizontalLayout {
+                    if root.sheet-shown == 7: HorizontalLayout {
                         padding-left: 4px;
                         padding-right: 4px;
                         padding-bottom: 4px;
@@ -2759,6 +2850,8 @@ export component PhoneApp inherits Window {
                                     color: Theme.text;
                                     single-line: true;
                                     text <=> root.group-draft;
+                                    property <int> ticket: root.group-ticket;
+                                    changed ticket => { self.focus(); }
                                     init => { self.focus(); }
                                     accepted => {
                                         if root.group-draft != "" { keys.focus(); root.sheet = 0; root.add-group(root.group-draft); }
@@ -2782,7 +2875,7 @@ export component PhoneApp inherits Window {
                             }
                         }
                     }
-                    if root.sheet == 8: VerticalLayout {
+                    if root.sheet-shown == 8: VerticalLayout {
                         spacing: 10px;
                         HorizontalLayout {
                             padding-left: 12px;
@@ -2795,7 +2888,7 @@ export component PhoneApp inherits Window {
                             answered(yes) => { root.sheet = 0; root.answer-offer(yes); }
                         }
                     }
-                    if root.sheet == 3: HorizontalLayout {
+                    if root.sheet-shown == 3: HorizontalLayout {
                         padding-left: 12px;
                         padding-right: 12px;
                         Text {
@@ -2810,15 +2903,21 @@ export component PhoneApp inherits Window {
             }
         }
 
-        if root.toast != "" && !root.pip: Rectangle {
+        // Toast: fades in rising a little, fades out where it is.
+        Rectangle {
+            property <bool> on: root.toast != "" && !root.pip;
             // Above the bottom bar (12 + 68) with 14 between, when it shows.
-            y: root.height - root.bottom-inset - self.height - (root.page == 0 ? 94px : 72px);
+            y: root.height - root.bottom-inset - self.height - (root.page == 0 ? 94px : 72px) + (self.on ? 0px : 8px);
             x: (root.width - self.width) / 2;
             width: tt.width + 32px;
             height: 38px;
             border-radius: 19px;
             background: #26272CF0;
-            tt := Label { text: root.toast; font-size: 13px; ink: Theme.text; }
+            opacity: self.on ? 1 : 0;
+            visible: self.opacity > 0.01;
+            animate opacity { duration: 180ms; easing: ease-out; }
+            animate y { duration: 200ms; easing: ease-out; }
+            tt := Label { text: root.toast-text; font-size: 13px; ink: Theme.text; }
         }
     }
 
