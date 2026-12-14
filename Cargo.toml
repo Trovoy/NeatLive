@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/live-core", "crates/app", "crates/mpv-player", "crates/android-poc"]
+members = ["crates/live-core", "crates/app", "crates/mpv-player", "crates/android-poc", "crates/shared"]
 
 [workspace.package]
 version = "0.1.1"

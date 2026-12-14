@@ -14,12 +14,12 @@ path = "src/lib.rs"
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-android-activity-06", "renderer-skia"] }
 live-core = { path = "../live-core", default-features = false, features = ["rustls"] }
 mpv-player = { path = "../mpv-player" }
+neat-shared = { path = "../shared" }
 tokio = { workspace = true }
 libloading = "0.9"
 android_logger = "0.15"
 log = "0.4"
 anyhow = { workspace = true }
-image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 jni = "0.21"
 
 [build-dependencies]

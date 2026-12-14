@@ -3421,6 +3421,7 @@ dependencies = [
  "image",
  "live-core",
  "mpv-player",
+ "neat-shared",
  "qrcode",
  "raw-window-handle",
  "regex",
@@ -3445,15 +3446,31 @@ version = "0.1.1"
 dependencies = [
  "android_logger",
  "anyhow",
- "image",
  "jni 0.21.1",
  "libloading 0.9.1",
  "live-core",
  "log",
  "mpv-player",
+ "neat-shared",
  "slint",
  "slint-build",
  "tokio",
+]
+
+[[package]]
+name = "neat-shared"
+version = "0.1.1"
+dependencies = [
+ "anyhow",
+ "image",
+ "libc",
+ "live-core",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "slint",
+ "tokio",
+ "url",
 ]
 
 [[package]]

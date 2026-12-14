@@ -206,9 +206,19 @@ pub struct Data {
     pub settings: Settings,
 }
 
-/// Show a storage problem to the user (a toast; nothing in tests).
+static REPORTER: std::sync::OnceLock<Box<dyn Fn(String) + Send + Sync>> = std::sync::OnceLock::new();
+
+/// How the app shows a storage problem to the user (a toast). Without one,
+/// problems only go to the log.
+pub fn set_reporter(f: impl Fn(String) + Send + Sync + 'static) {
+    let _ = REPORTER.set(Box::new(f));
+}
+
 fn report(msg: String) {
-    crate::on_ui(move |app, ui| app.show_toast(ui, msg));
+    match REPORTER.get() {
+        Some(f) => f(msg),
+        None => eprintln!("{msg}"),
+    }
 }
 
 pub struct Store {
@@ -217,7 +227,8 @@ pub struct Store {
 }
 
 impl Store {
-    #[cfg(test)]
+    /// A store that is never written to disk (tests).
+    #[doc(hidden)]
     pub fn in_memory() -> Self {
         Self { path: None, data: Data::default() }
     }
@@ -237,6 +248,14 @@ impl Store {
         });
         let data = path.as_ref().map(|p| Self::read(p)).unwrap_or_default();
         Self { path, data }
+    }
+
+    /// The store kept as data.json in `dir` (Android: the app's files folder).
+    pub fn load_in(dir: &std::path::Path) -> Self {
+        let _ = std::fs::create_dir_all(dir);
+        let path = dir.join("data.json");
+        let data = Self::read(&path);
+        Self { path: Some(path), data }
     }
 
     fn read(path: &std::path::Path) -> Data {

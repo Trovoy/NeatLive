@@ -80,7 +80,7 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
 /// Seconds this machine's clock is ahead of UTC. The original app writes and
 /// reads its times as local wall-clock time without a zone.
 fn utc_offset() -> i64 {
-    let (y, mo, d, h, mi, s) = crate::local_time();
+    let (y, mo, d, h, mi, s) = crate::clock::local_time();
     let local = days_from_civil(y.into(), mo.into(), d.into()) * 86400 + i64::from(h) * 3600 + i64::from(mi) * 60 + i64::from(s);
     let off = local - crate::store::now_secs();
     // Round to a quarter hour to drop the second that passed in between.
@@ -311,8 +311,21 @@ pub struct Device {
     pub address: String,
 }
 
+/// This app's platform as the original app names it.
+pub const PLATFORM: &str = if cfg!(target_os = "android") { "android" } else { "windows" };
+
+static DEVICE_NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// The name other devices show for this one (Android: the phone model).
+pub fn set_device_name(name: String) {
+    let _ = DEVICE_NAME.set(name);
+}
+
 pub fn device_name() -> String {
-    std::env::var("COMPUTERNAME").unwrap_or_else(|_| "NeatLive-windows".into())
+    if let Some(n) = DEVICE_NAME.get() {
+        return n.clone();
+    }
+    std::env::var("COMPUTERNAME").unwrap_or_else(|_| format!("NeatLive-{PLATFORM}"))
 }
 
 /// This machine's LAN IPv4 addresses (the ones a UDP route would use).
@@ -349,7 +362,7 @@ impl Drop for Lan {
 }
 
 fn info_json(id: &str) -> Value {
-    json!({ "id": id, "type": "windows", "name": device_name() })
+    json!({ "id": id, "type": PLATFORM, "name": device_name() })
 }
 
 impl Lan {
@@ -496,14 +509,14 @@ async fn serve(mut s: TcpStream, id: &str, from: &str, on_receive: OnReceive) ->
         ("GET", "/") => json!({
             "status": true,
             "message": "http server is running...",
-            "version": format!("NeatLive windows v{}", env!("CARGO_PKG_VERSION")),
+            "version": format!("NeatLive {PLATFORM} v{}", env!("CARGO_PKG_VERSION")),
             "app": "Simple Live",
-            "type": "windows",
-            "platform": "windows",
+            "type": PLATFORM,
+            "platform": PLATFORM,
         }),
         ("GET", "/info") => json!({
             "id": id,
-            "type": "windows",
+            "type": PLATFORM,
             "name": device_name(),
             "version": env!("CARGO_PKG_VERSION"),
             "address": local_addresses().join(";"),

@@ -1,22 +1,19 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod images;
 mod multi_player;
 mod player;
-mod store;
 mod chrome;
-mod lines;
 mod settings_index;
 mod tray;
-mod sync;
 mod weblogin;
 mod instance;
-mod secret;
 mod bundled_mpv;
 mod traymenu;
 mod winsys;
-#[cfg(test)]
-mod release_privacy_tests;
+
+use neat_shared::clock::local_time;
+use neat_shared::fmt::{format_online, name_hue, short_name, tint_for};
+use neat_shared::{images, lines, store, sync};
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -354,25 +351,7 @@ fn on_ui(f: impl FnOnce(&App, &AppWindow) + Send + 'static) {
     });
 }
 
-fn short_name(id: &str) -> &'static str {
-    match id {
-        "huya" => "虎牙",
-        "douyu" => "斗鱼",
-        "bilibili" => "B站",
-        "douyin" => "抖音",
-        "kuaishou" => "快手",
-        "iptv" => "电视",
-        _ => "其他",
-    }
-}
 
-const TINTS: [u32; 8] = [0xE2A27E, 0x97B6D6, 0xB9ABDD, 0xA4CCB0, 0xDFC27A, 0xDE9CA4, 0x8FC5C8, 0xC9B597];
-
-fn tint_for(key: &str) -> Color {
-    let h = key.bytes().fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
-    let c = TINTS[(h as usize) % TINTS.len()];
-    Color::from_rgb_u8((c >> 16) as u8, (c >> 8) as u8, c as u8)
-}
 
 /// Accent colours offered in settings (same order as Accents in settings.slint).
 const ACCENTS: [u32; 6] = [0xFF9053, 0xEE728A, 0xB299FF, 0x719AFF, 0x43C5B0, 0x87CA68];
@@ -401,54 +380,9 @@ fn accent_color(i: i32) -> Color {
     Color::from_rgb_u8((c >> 16) as u8, (c >> 8) as u8, c as u8)
 }
 
-/// Which of the six chat name colours a user gets (stable per name). FNV-1a,
-/// scaled by its high bits: a plain ×31 hash taken mod 6 gave most Chinese
-/// names the same colour.
-fn name_hue(name: &str) -> i32 {
-    let h = name.bytes().fold(0x811C_9DC5u32, |a, b| (a ^ b as u32).wrapping_mul(0x0100_0193));
-    ((h as u64 * 6) >> 32) as i32
-}
 
-fn format_online(n: i64) -> String {
-    match n {
-        n if n >= 100_000_000 => trim_zero(format!("{:.1}", n as f64 / 1e8)) + "亿",
-        n if n >= 10_000 => trim_zero(format!("{:.1}", n as f64 / 1e4)) + "万",
-        n if n > 0 => n.to_string(),
-        _ => String::new(),
-    }
-}
 
-fn trim_zero(s: String) -> String {
-    s.strip_suffix(".0").map(str::to_owned).unwrap_or(s)
-}
 
-/// Local wall-clock time: (year, month, day, hour, minute, second).
-fn local_time() -> (u16, u16, u16, u16, u16, u16) {
-    #[cfg(windows)]
-    {
-        #[repr(C)]
-        struct SystemTime {
-            year: u16,
-            month: u16,
-            dow: u16,
-            day: u16,
-            hour: u16,
-            minute: u16,
-            second: u16,
-            ms: u16,
-        }
-        extern "system" {
-            fn GetLocalTime(st: *mut SystemTime);
-        }
-        let mut st = SystemTime { year: 0, month: 0, dow: 0, day: 0, hour: 12, minute: 0, second: 0, ms: 0 };
-        unsafe { GetLocalTime(&mut st) };
-        (st.year, st.month, st.day, st.hour, st.minute, st.second)
-    }
-    #[cfg(not(windows))]
-    {
-        (1970, 1, 1, 12, 0, 0)
-    }
-}
 
 /// A QR code as a crisp image (one module = 6 px, no quiet zone: the dialog draws a white frame).
 fn qr_image(text: &str) -> anyhow::Result<Image> {
@@ -3614,6 +3548,7 @@ fn main() -> anyhow::Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     let ui = AppWindow::new()?;
 
+    store::set_reporter(|msg| on_ui(move |app, ui| app.show_toast(ui, msg)));
     let store = Store::load();
     let settings = store.data.settings.clone();
     if settings.debug_log {
@@ -4690,15 +4625,6 @@ mod merge_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn chinese_names_get_different_colours() {
-        let names = ["岚藏", "神也闲云野鹤", "忠州入秦庭", "羡慕私了", "盘盘", "小明", "路君", "星空-1", "小懒猫", "同类丶"];
-        let hues: std::collections::HashSet<i32> = names.iter().map(|n| name_hue(n)).collect();
-        assert!(hues.len() >= 4, "only {} colours for {} names", hues.len(), names.len());
-        assert!(hues.iter().all(|h| (0..6).contains(h)));
-        assert_eq!(name_hue("岚藏"), name_hue("岚藏"));
-    }
 
     #[test]
     fn pasted_cookies_are_normalized() {

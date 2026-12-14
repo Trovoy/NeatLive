@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 live-core = { path = "../live-core" }
 mpv-player = { path = "../mpv-player" }
+neat-shared = { path = "../shared" }
 serde = { workspace = true }
 slint = { version = "1", default-features = false, features = ["std", "backend-winit", "renderer-skia-opengl", "compat-1-2", "raw-window-handle-06"] }
 tokio = { workspace = true }

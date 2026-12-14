@@ -1,32 +1,38 @@
 //! Account cookies, the WebDAV password and TV source addresses are kept
 //! encrypted in data.json
 //! with Windows' per-user protection (DPAPI): another Windows account, or
-//! the file copied to another computer, can't read them.
+//! the file copied to another computer, can't read them. Other platforms
+//! have no protection here yet, so they keep no secrets.
 //!
 //! On disk a protected value is "dpapi:" plus hex. Plain values from files
 //! saved before this are still read, and are protected on the next save.
 
 const PREFIX: &str = "dpapi:";
 
+#[cfg(windows)]
 #[repr(C)]
 struct Blob {
     len: u32,
     data: *mut u8,
 }
 
+#[cfg(windows)]
 #[link(name = "crypt32")]
 extern "system" {
     fn CryptProtectData(input: *const Blob, desc: *const u16, entropy: *const Blob, reserved: *mut u8, prompt: *mut u8, flags: u32, out: *mut Blob) -> i32;
     fn CryptUnprotectData(input: *const Blob, desc: *mut *mut u16, entropy: *const Blob, reserved: *mut u8, prompt: *mut u8, flags: u32, out: *mut Blob) -> i32;
 }
+#[cfg(windows)]
 #[link(name = "kernel32")]
 extern "system" {
     fn LocalFree(p: *mut u8) -> *mut u8;
 }
 
+#[cfg(windows)]
 /// CRYPTPROTECT_UI_FORBIDDEN
 const NO_UI: u32 = 0x1;
 
+#[cfg(windows)]
 fn run(input: &[u8], protect: bool) -> Option<Vec<u8>> {
     let blob = Blob { len: input.len() as u32, data: input.as_ptr().cast_mut() };
     let mut out = Blob { len: 0, data: std::ptr::null_mut() };
@@ -43,6 +49,13 @@ fn run(input: &[u8], protect: bool) -> Option<Vec<u8>> {
     let bytes = unsafe { std::slice::from_raw_parts(out.data, out.len as usize) }.to_vec();
     unsafe { LocalFree(out.data) };
     Some(bytes)
+}
+
+/// No system protection wired up here yet (Android will use its Keystore):
+/// nothing can be encrypted, so secrets are not saved at all.
+#[cfg(not(windows))]
+fn run(_input: &[u8], _protect: bool) -> Option<Vec<u8>> {
+    None
 }
 
 /// The on-disk form of a secret, or None if Windows could not encrypt it.
@@ -72,7 +85,7 @@ pub mod field {
     pub fn serialize<S: Serializer>(v: &str, s: S) -> Result<S::Ok, S::Error> {
         match super::protect(v) {
             Some(p) => s.serialize_str(&p),
-            None => Err(S::Error::custom("Windows 加密失败，未保存登录信息")),
+            None => Err(S::Error::custom("加密失败，未保存登录信息")),
         }
     }
 
@@ -100,7 +113,7 @@ pub mod address {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
 

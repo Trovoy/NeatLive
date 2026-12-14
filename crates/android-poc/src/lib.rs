@@ -7,8 +7,6 @@
 //! tools/build-libmpv-android.sh in third_party/mpv-android).
 #![cfg(target_os = "android")]
 
-mod images;
-
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -18,6 +16,8 @@ use std::time::Duration;
 
 use live_core::{DanmakuEvent, LiveMessage, LivePlayQuality, LiveRoomDetail, LiveRoomItem, LiveSite};
 use mpv_player::{Event, Player};
+use neat_shared::fmt::{format_online, name_hue, short_name, tint_for};
+use neat_shared::images;
 use slint::android::android_activity::WindowManagerFlags;
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 
@@ -745,18 +745,7 @@ impl App {
     }
 }
 
-// ---------- Formatting, as on the desktop ----------
-
-fn short_name(id: &str) -> &'static str {
-    match id {
-        "huya" => "虎牙",
-        "douyu" => "斗鱼",
-        "bilibili" => "B站",
-        "douyin" => "抖音",
-        "kuaishou" => "快手",
-        _ => "其他",
-    }
-}
+// ---------- Formatting (the rest is in neat_shared::fmt) ----------
 
 fn meta(site: &str, area: &str, online: i64) -> String {
     let mut parts = vec![short_name(site).to_string()];
@@ -770,31 +759,7 @@ fn meta(site: &str, area: &str, online: i64) -> String {
     parts.join(" · ")
 }
 
-const TINTS: [u32; 8] = [0xE2A27E, 0x97B6D6, 0xB9ABDD, 0xA4CCB0, 0xDFC27A, 0xDE9CA4, 0x8FC5C8, 0xC9B597];
-
-fn tint_for(key: &str) -> slint::Color {
-    let h = key.bytes().fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
-    let c = TINTS[(h as usize) % TINTS.len()];
-    slint::Color::from_rgb_u8((c >> 16) as u8, (c >> 8) as u8, c as u8)
-}
-
 fn initial(name: &str) -> String {
     name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default()
 }
 
-/// Which of the six chat name colours a user gets (stable per name). FNV-1a:
-/// a plain ×31 hash taken mod 6 gives most Chinese names the same colour.
-fn name_hue(name: &str) -> i32 {
-    let h = name.bytes().fold(0x811C_9DC5u32, |a, b| (a ^ b as u32).wrapping_mul(0x0100_0193));
-    ((h as u64 * 6) >> 32) as i32
-}
-
-fn format_online(n: i64) -> String {
-    let trim = |s: String| s.strip_suffix(".0").map(str::to_owned).unwrap_or(s);
-    match n {
-        n if n >= 100_000_000 => trim(format!("{:.1}", n as f64 / 1e8)) + "亿",
-        n if n >= 10_000 => trim(format!("{:.1}", n as f64 / 1e4)) + "万",
-        n if n > 0 => n.to_string(),
-        _ => String::new(),
-    }
-}
