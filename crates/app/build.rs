@@ -18,15 +18,21 @@ fn main() {
     let mpv = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../third_party/mpv");
 
     // Release: pack libmpv into the executable (see src/bundled_mpv.rs), so
-    // NeatLive is a single file. Deflate roughly halves it.
+    // NeatLive is a single file. Brotli at its strongest setting packs it to
+    // under a third (17.2 MB to 5.2 MB; deflate managed 6.6 MB). Only the build
+    // pays for that: unpacking takes a fraction of a second, on first start.
     if std::env::var("PROFILE").as_deref() == Ok("release") {
         use std::io::Write;
         let src = mpv.join("libmpv-2.dll");
         println!("cargo:rerun-if-changed={}", src.display());
         let bytes = std::fs::read(&src).expect("third_party/mpv/libmpv-2.dll (see third_party/mpv/README.md)");
-        let mut z = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::best());
-        z.write_all(&bytes).unwrap();
-        std::fs::write(out.join("libmpv-2.dll.deflate"), z.finish().unwrap()).unwrap();
+        let mut packed = Vec::new();
+        {
+            // Quality 11, 16 MiB window.
+            let mut z = brotli::CompressorWriter::new(&mut packed, 1 << 20, 11, 24);
+            z.write_all(&bytes).unwrap();
+        }
+        std::fs::write(out.join("libmpv-2.dll.br"), packed).unwrap();
         // SHA-256: the app checks the unpacked copy against it before every
         // load, and names the unpack folder after it.
         use sha2::Digest;

@@ -8,13 +8,15 @@
 // Only release builds unpack and check the DLL.
 #[cfg(debug_assertions)]
 use sha2 as _;
+#[cfg(debug_assertions)]
+use brotli as _;
 
 #[cfg(not(debug_assertions))]
 mod imp {
     use std::io::Read;
     use std::path::PathBuf;
 
-    static PACKED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/libmpv-2.dll.deflate"));
+    static PACKED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/libmpv-2.dll.br"));
     const SHA256: &str = env!("NEATLIVE_MPV_SHA256");
     const SIZE: u64 = parse(env!("NEATLIVE_MPV_SIZE"));
 
@@ -40,7 +42,7 @@ mod imp {
         }
         std::fs::create_dir_all(&dir).ok()?;
         let mut bytes = Vec::with_capacity(SIZE as usize);
-        flate2::read::DeflateDecoder::new(PACKED).read_to_end(&mut bytes).ok()?;
+        brotli::Decompressor::new(PACKED, 1 << 16).read_to_end(&mut bytes).ok()?;
         if bytes.len() as u64 != SIZE || sha256(&bytes) != SHA256 {
             return None;
         }

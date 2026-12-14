@@ -570,6 +570,20 @@ impl SkiaRenderer {
         )
     }
 
+    // NeatLive builds without wgpu (see Cargo.toml), but i-slint-backend-winit
+    // still names these two whenever Skia draws on the GPU. They only run if
+    // Direct3D or WGPU is asked for by name, which NeatLive never does: draw
+    // with OpenGL then, the one GPU path that is built in.
+    #[cfg(all(target_family = "windows", not(skia_backend_wgpu)))]
+    pub fn default_direct3d(context: &SkiaSharedContext) -> Self {
+        Self::default_opengl(context)
+    }
+
+    #[cfg(all(target_family = "windows", not(feature = "wgpu-30")))]
+    pub fn default_wgpu_30(context: &SkiaSharedContext) -> Self {
+        Self::default_opengl(context)
+    }
+
     #[cfg(feature = "wgpu-29")]
     /// Creates a new SkiaRenderer that will always use Skia's WGPU 29.x renderer.
     pub fn default_wgpu_29(context: &SkiaSharedContext) -> Self {

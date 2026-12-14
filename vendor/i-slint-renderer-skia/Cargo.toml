@@ -42,9 +42,10 @@ repository = "https://github.com/slint-ui/slint"
 rustdoc-args = ["--generate-link-to-definition"]
 
 [features]
+# NeatLive: no "wgpu-30" here. The app draws with OpenGL only; the wgpu
+# backend (naga, wgpu-core, wgpu-hal) added about a megabyte of unused code.
 default = [
     "softbuffer",
-    "wgpu-30",
 ]
 image-pixel-format-gray8 = ["i-slint-core/image-pixel-format-gray8"]
 image-pixel-format-rgb565 = ["i-slint-core/image-pixel-format-rgb565"]

@@ -28,11 +28,12 @@ raw-window-handle = "0.6"
 wry = "0.58.2"
 winit = "0.30"
 
-flate2 = "1"
+# Unpacks the bundled libmpv (release builds); reqwest already links this version.
+brotli = "9"
 sha2 = "0.11"
 
 [build-dependencies]
 slint-build = "1"
-flate2 = "1"
+brotli = "9"
 sha2 = "0.11"
 winresource = "0.1"

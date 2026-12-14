@@ -157,7 +157,7 @@ impl LiveSite for Demo {
     }
     async fn play_urls(&self, _: &LiveRoomDetail, _: &LivePlayQuality) -> Result<LivePlayUrl> {
         let url = std::env::var("SIMPLELIVE_DEMO_VIDEO").unwrap_or_else(|_| VIDEO.into());
-        Ok(LivePlayUrl { urls: vec![url], headers: Default::default() })
+        Ok(LivePlayUrl { urls: vec![url], ..Default::default() })
     }
 
     fn danmaku(&self, _: &LiveRoomDetail) -> Result<DanmakuSession> {

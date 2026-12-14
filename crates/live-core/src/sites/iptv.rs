@@ -215,7 +215,7 @@ impl LiveSite for Iptv {
     }
 
     async fn play_urls(&self, detail: &LiveRoomDetail, _: &LivePlayQuality) -> Result<LivePlayUrl> {
-        Ok(LivePlayUrl { urls: vec![detail.room_id.clone()], headers: HashMap::new() })
+        Ok(LivePlayUrl { urls: vec![detail.room_id.clone()], ..Default::default() })
     }
 
     fn danmaku(&self, _: &LiveRoomDetail) -> Result<DanmakuSession> {

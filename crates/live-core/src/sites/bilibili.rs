@@ -330,6 +330,23 @@ fn parse_qualities(play: &Value) -> Result<Vec<LivePlayQuality>> {
     Ok(qualities)
 }
 
+/// B站 answers a guest who asks for 原画 with 超清 (720p) and still calls the
+/// request 原画. Say what is really playing.
+fn lower_quality_notice(play: &Value, asked: i64, logged_in: bool) -> Option<String> {
+    let got = play["stream"][0]["format"][0]["codec"][0].i64_of("current_qn");
+    if got == 0 || got >= asked {
+        return None;
+    }
+    let name = |qn: i64| {
+        items(&play["g_qn_desc"]).iter().find(|v| v.i64_of("qn") == qn).map(|v| v.str_of("desc")).unwrap_or_else(|| qn.to_string())
+    };
+    Some(if logged_in {
+        format!("B站这次只给了「{}」，没有「{}」", name(got), name(asked))
+    } else {
+        format!("未登录B站只能看「{}」，登录后可看「{}」", name(got), name(asked))
+    })
+}
+
 fn stream_urls(play: &Value) -> Vec<String> {
     let mut urls = vec![];
     for stream in items(&play["stream"]) {
@@ -560,6 +577,7 @@ impl LiveSite for Bilibili {
                 ("referer".into(), "https://live.bilibili.com".into()),
                 ("user-agent".into(), ROOM_UA.into()),
             ]),
+            notice: lower_quality_notice(&play, qn, self.account().is_some()),
         })
     }
 
@@ -798,6 +816,21 @@ mod tests {
             "b5382a89597a848a046c1e6827021ef5"
         );
         assert!(mixin_key("", "").is_err());
+    }
+
+    #[test]
+    fn says_when_a_guest_gets_a_lower_quality() {
+        let play = |current: i64| json!({
+            "g_qn_desc": [{"qn": 10000, "desc": "原画"}, {"qn": 250, "desc": "超清"}],
+            "stream": [{"format": [{"codec": [{"current_qn": current}]}]}],
+        });
+        assert_eq!(
+            lower_quality_notice(&play(250), 10000, false).as_deref(),
+            Some("未登录B站只能看「超清」，登录后可看「原画」")
+        );
+        assert!(lower_quality_notice(&play(10000), 10000, false).is_none());
+        assert!(lower_quality_notice(&play(250), 250, false).is_none());
+        assert!(lower_quality_notice(&json!({}), 10000, false).is_none());
     }
 
     #[test]

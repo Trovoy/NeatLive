@@ -26,7 +26,17 @@ const DEFAULT_COOKIE: &str = "ttwid=1%7CB1qls3GdnZhUov9o2NxOMxxYS2ff6OSvEWbv0ytb
 const WS_URL: &str = "wss://webcast3-ws-web-lq.douyin.com/webcast/im/push/v2/";
 const PAGE: usize = 15;
 
-const WEBMSSDK_JS: &str = include_str!("js/douyin_webmssdk.js");
+/// js/douyin_webmssdk.js, packed by build.rs.
+fn webmssdk_js() -> &'static str {
+    static JS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    JS.get_or_init(|| {
+        use std::io::Read;
+        static PACKED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/douyin_webmssdk.js.br"));
+        let mut js = String::new();
+        brotli::Decompressor::new(PACKED, 1 << 16).read_to_string(&mut js).expect("packed at build time");
+        js
+    })
+}
 
 pub struct Douyin;
 
@@ -115,7 +125,7 @@ fn socket_signature(room_id: &str, unique_id: &str) -> Result<String> {
         "live_id=1,aid=6383,version_code=180800,webcast_sdk_version=1.3.0,room_id={room_id},sub_room_id=,sub_channel_id=,did_rule=3,user_unique_id={unique_id},device_platform=web,device_type=,ac=,identity=audience"
     );
     let md5 = format!("{:x}", Md5::digest(stub.as_bytes()));
-    run_js(WEBMSSDK_JS, 32, |ctx| {
+    run_js(webmssdk_js(), 32, |ctx| {
         let f: Function = ctx.globals().get("getMSSDKSignature")?;
         // The original retries until the signature is URL-safe.
         for _ in 0..8 {
@@ -740,7 +750,7 @@ impl LiveSite for Douyin {
         let mut headers = std::collections::HashMap::new();
         headers.insert("User-Agent".to_string(), UA.to_string());
         headers.insert("Referer".to_string(), "https://live.douyin.com".to_string());
-        Ok(LivePlayUrl { urls, headers })
+        Ok(LivePlayUrl { urls, headers, ..Default::default() })
     }
 
     fn danmaku(&self, detail: &LiveRoomDetail) -> Result<DanmakuSession> {

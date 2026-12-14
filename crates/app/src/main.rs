@@ -1630,6 +1630,9 @@ impl App {
                             r.headers = p.headers.into_iter().collect();
                         }
                         app.play_current(ui);
+                        if let Some(n) = p.notice {
+                            app.show_toast_for(ui, n, Duration::from_secs(6));
+                        }
                     }
                     Ok(_) => {
                         ui.set_player_busy(false);
@@ -2335,8 +2338,12 @@ impl App {
     }
 
     fn show_toast(&self, ui: &AppWindow, text: String) {
+        self.show_toast_for(ui, text, Duration::from_millis(2600));
+    }
+
+    fn show_toast_for(&self, ui: &AppWindow, text: String, time: Duration) {
         ui.set_toast(text.into());
-        self.toast_timer.start(slint::TimerMode::SingleShot, Duration::from_millis(2600), || {
+        self.toast_timer.start(slint::TimerMode::SingleShot, time, || {
             on_ui(|_, ui| ui.set_toast(SharedString::new()));
         });
     }
@@ -2665,18 +2672,26 @@ impl App {
         }
     }
 
-    fn on_messages(&self, ui: &AppWindow, msgs: Vec<LiveMessage>) {
+    /// Drop danmaku that has scrolled fully off the left edge. Once none is
+    /// left, nothing moves and the window stops redrawing every frame.
+    fn drop_old_danmaku(&self, ui: &AppWindow) {
+        if self.danmaku.row_count() == 0 {
+            return;
+        }
         let now = ui.get_now_ms();
-        let speed = ui.get_dm_speed();
-        let width = ui.get_player_width();
-        let max_lanes = (ui.get_dm_max_lanes().max(1) as usize).min(LANES);
-        let font = 20.0f32;
-
-        // Drop items that have scrolled fully off the left edge.
-        let ttl = ((width + 1400.0) / speed) as i32;
+        let ttl = ((ui.get_player_width() + 1400.0) / ui.get_dm_speed()) as i32;
         while self.danmaku.row_count() > 0 && now - self.danmaku.row_data(0).map(|d| d.start).unwrap_or(now) > ttl {
             self.danmaku.remove(0);
         }
+    }
+
+    fn on_messages(&self, ui: &AppWindow, msgs: Vec<LiveMessage>) {
+        let now = ui.get_now_ms();
+        let speed = ui.get_dm_speed();
+        let max_lanes = (ui.get_dm_max_lanes().max(1) as usize).min(LANES);
+        let font = 20.0f32;
+
+        self.drop_old_danmaku(ui);
 
         // Messages per second over the last few seconds, for the "busy" note.
         {
@@ -4136,6 +4151,10 @@ fn main() -> anyhow::Result<()> {
             }
         }
     };
+
+    // When the chat goes quiet, clear the danmaku that has left the screen.
+    let danmaku_timer = slint::Timer::default();
+    danmaku_timer.start(slint::TimerMode::Repeated, Duration::from_secs(1), with(|app, ui| app.drop_old_danmaku(ui)));
 
     ui.on_load_more(with(|app, ui| app.load_more(ui)));
     {

@@ -434,6 +434,25 @@ export component RoomPage inherits Rectangle {
                             }
                         }
                     } }
+                    // Danmaku layer. It exists only while danmaku is on: its moving
+                    // text redraws the window on every frame the screen shows.
+                    if root.danmaku-on: Rectangle {
+                        for d in root.danmaku: Text {
+                            visible: d.lane < root.dm-max-lanes;
+                            x: parent.width - (root.now-ms - d.start) * root.dm-speed * 1px;
+                            y: 12px + d.lane * root.dm-line-h;
+                            text: d.text;
+                            color: d.color;
+                            font-size: root.dm-font;
+                            font-weight: 600;
+                            opacity: root.dm-opacity / 100;
+                            stroke: #000000B3;
+                            stroke-width: Prefs.dm-stroke ? 1.2px : 0px;
+                            stroke-style: outside;
+                            wrap: no-wrap;
+                        }
+                    }
+                    // Above the danmaku, so a notice is never hidden under moving text.
                     // Always present so it can fade out too; keeps the last text while fading.
                     Rectangle {
                         property <length> top: root.fullscreen && root.chrome-shown ? 86px : 18px;
@@ -447,21 +466,6 @@ export component RoomPage inherits Rectangle {
                         animate opacity { duration: 180ms; easing: ease-out; }
                         animate y { duration: 200ms; easing: ease-out; }
                         toast-t := Text { text: root.toast-text; color: #F3F2EF; font-size: 13px; }
-                    }
-                    // Danmaku layer
-                    for d in root.danmaku: Text {
-                        visible: root.danmaku-on && d.lane < root.dm-max-lanes;
-                        x: parent.width - (root.now-ms - d.start) * root.dm-speed * 1px;
-                        y: 12px + d.lane * root.dm-line-h;
-                        text: d.text;
-                        color: d.color;
-                        font-size: root.dm-font;
-                        font-weight: 600;
-                        opacity: root.dm-opacity / 100;
-                        stroke: #000000B3;
-                        stroke-width: Prefs.dm-stroke ? 1.2px : 0px;
-                        stroke-style: outside;
-                        wrap: no-wrap;
                     }
                 }
                 // Floating control bar: a rounded panel above the bottom edge

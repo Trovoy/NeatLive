@@ -459,7 +459,7 @@ impl LiveSite for Kuaishou {
         let mut headers = std::collections::HashMap::new();
         headers.insert("User-Agent".to_string(), UA.to_string());
         headers.insert("Referer".to_string(), format!("{BASE}/"));
-        Ok(LivePlayUrl { urls, headers })
+        Ok(LivePlayUrl { urls, headers, ..Default::default() })
     }
 
     fn danmaku(&self, detail: &LiveRoomDetail) -> Result<DanmakuSession> {

@@ -587,10 +587,7 @@ impl LiveSite for Douyu {
                 &self.h5_play(&detail.room_id, body, false).await?,
             )?);
         }
-        Ok(LivePlayUrl {
-            urls,
-            headers: Default::default(),
-        })
+        Ok(LivePlayUrl { urls, ..Default::default() })
     }
 
     fn danmaku(&self, detail: &LiveRoomDetail) -> Result<DanmakuSession> {

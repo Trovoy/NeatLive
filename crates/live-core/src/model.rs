@@ -79,11 +79,15 @@ pub struct LivePlayQuality {
     pub data: serde_json::Value,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct LivePlayUrl {
     /// One URL per line/CDN; the player tries them in order.
     pub urls: Vec<String>,
     pub headers: HashMap<String, String>,
+    /// Said to the viewer when the platform gives less than was asked for
+    /// (e.g. a lower quality without a login).
+    #[serde(default)]
+    pub notice: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

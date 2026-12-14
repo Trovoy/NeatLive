@@ -605,6 +605,7 @@ impl LiveSite for Huya {
         Ok(LivePlayUrl {
             urls,
             headers: HashMap::from([("user-agent".to_string(), HYSDK_UA.to_string())]),
+            ..Default::default()
         })
     }
 
