@@ -148,28 +148,74 @@ component PhoneCard inherits Rectangle {
     }
 }
 
+// Filled icons for the bottom bar (24 viewbox).
+global NavIcons {
+    out property <string> home: "M12 2.6 L21.2 9.8 A1.6 1.6 0 0 1 21.8 11.1 L21.8 20 A2 2 0 0 1 19.8 22 L15 22 L15 15.5 A1 1 0 0 0 14 14.5 L10 14.5 A1 1 0 0 0 9 15.5 L9 22 L4.2 22 A2 2 0 0 1 2.2 20 L2.2 11.1 A1.6 1.6 0 0 1 2.8 9.8 Z";
+    out property <string> heart: "M12 21.3 C11.6 21.3 4.6 17 2.6 12.4 A5.7 5.7 0 0 1 12 5.9 A5.7 5.7 0 0 1 21.4 12.4 C19.4 17 12.4 21.3 12 21.3 Z";
+    out property <string> grid: "M3 5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M13 5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2z M3 15a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M13 15a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2z";
+    // The clock's hands are drawn over the disc in the bar's colour.
+    out property <string> clock: "M12 2a10 10 0 1 1-0.01 0z";
+    out property <string> hands: "M12 6.8L12 12L15.4 14.2";
+    out property <string> user: "M12 2.5a4.6 4.6 0 1 1-0.01 0z M3.5 20.3C3.5 15.9 7.3 13.4 12 13.4C16.7 13.4 20.5 15.9 20.5 20.3a1.2 1.2 0 0 1-1.2 1.2L4.7 21.5a1.2 1.2 0 0 1-1.2-1.2z";
+}
+
+// One place in the bottom bar: a filled icon over its name, orange when
+// picked; a soft glow sits under the finger while pressed.
 component NavTab inherits Rectangle {
     in property <string> label;
     in property <string> d;
+    in property <string> cut;
     in property <bool> selected;
+    in property <color> face;
     callback clicked;
-    height: 46px;
-    border-radius: 8px;
-    background: root.selected ? Theme.accent-soft : transparent;
-    animate background { duration: 160ms; }
+    property <color> ink: root.selected ? Theme.accent : #E4E5E9;
+    animate ink { duration: 160ms; }
+    height: 56px;
+    glow := Rectangle {
+        width: 92px;
+        height: 92px;
+        border-radius: 46px;
+        background: @radial-gradient(circle, Theme.accent.transparentize(0.78) 0%, Theme.accent.transparentize(0.92) 60%, Theme.accent.transparentize(1) 100%);
+        opacity: touch.pressed ? 1 : 0;
+        animate opacity { duration: 220ms; easing: ease-out; }
+    }
     VerticalLayout {
         alignment: center;
-        spacing: 2px;
-        HorizontalLayout { alignment: center; Icon { d: root.d; size: 21px; color: root.selected ? Theme.accent : Theme.muted; } }
-        Text {
-            text: root.label;
-            font-size: 11px;
-            font-weight: root.selected ? Theme.w-strong : Theme.w-normal;
-            color: root.selected ? Theme.accent : Theme.muted;
-            horizontal-alignment: center;
+        spacing: 3px;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 26px;
+                height: 26px;
+                Path { width: 26px; height: 26px; commands: root.d; viewbox-x: 0; viewbox-y: 0; viewbox-width: 24; viewbox-height: 24; fill: root.ink; stroke-width: 0; }
+                if root.cut != "": Path {
+                    width: 26px;
+                    height: 26px;
+                    commands: root.cut;
+                    viewbox-x: 0;
+                    viewbox-y: 0;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    fill: transparent;
+                    stroke: root.face;
+                    stroke-width: 2.2px;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            Label {
+                text: root.label;
+                font-size: 11px;
+                font-weight: root.selected ? Theme.w-strong : 520;
+                ink: root.ink;
+                height: 14px;
+            }
         }
     }
-    TouchArea { clicked => { root.clicked(); } }
+    touch := TouchArea { clicked => { root.clicked(); } }
 }
 
 // Text button with an optional icon; `lift` keeps CJK optically centred.
@@ -1109,7 +1155,7 @@ export component PhoneApp inherits Window {
                 action-icon: root.follows.length > 0 ? Icons.refresh : "";
                 busy: root.follows-refreshing;
                 empty: root.follow-chip > 0 ? "这个分组里还没有主播\n长按关注的主播可以移到这里" : "还没有关注的主播\n在直播间点「关注」，就会出现在这里";
-                bottom-space: 100px + root.bottom-inset;
+                bottom-space: 110px + root.bottom-inset;
                 chips: root.follow-chips;
                 chip: root.follow-chip;
                 chip-picked(i) => { root.follow-chip = i; root.pick-follow-group(i); }
@@ -1125,7 +1171,7 @@ export component PhoneApp inherits Window {
                 action: root.clear-armed ? "确认清空" : "清空";
                 action-hot: root.clear-armed;
                 empty: "还没有观看记录";
-                bottom-space: 100px + root.bottom-inset;
+                bottom-space: 110px + root.bottom-inset;
                 open(i) => { root.open-history(i); }
                 act => {
                     if root.clear-armed { root.clear-armed = false; root.clear-history(); } else { root.clear-armed = true; }
@@ -1266,30 +1312,43 @@ export component PhoneApp inherits Window {
                     }
                 }
             }
-            // Cards fade out under the navigation and the gesture bar.
+            // Below the bar, the cards fade out into the gesture area.
             Rectangle {
-                y: parent.height - root.bottom-inset - 14px - 62px - 28px;
+                y: parent.height - root.bottom-inset - 12px - 34px;
                 height: parent.height - self.y;
                 background: @linear-gradient(180deg, Theme.bg.transparentize(1) 0%, Theme.bg 38%, Theme.bg 100%);
             }
-            // Floating bottom navigation.
-            LitSurface {
-                x: 14px;
-                y: parent.height - root.bottom-inset - 14px - self.height;
-                width: parent.width - 28px;
-                height: 62px;
-                radius: 16px;
-                fill: Theme.panel;
-                drop-shadow-blur: 24px;
-                drop-shadow-offset-y: 8px;
-                drop-shadow-color: #00000066;
+            // Floating bottom bar: a capsule of dark glass the cards scroll under.
+            Rectangle {
+                x: 16px;
+                y: parent.height - root.bottom-inset - 12px - self.height;
+                width: parent.width - 32px;
+                height: 68px;
+                border-radius: 34px;
+                background: #1F2025EB;
+                border-width: 1px;
+                border-color: #FFFFFF14;
+                drop-shadow-blur: 30px;
+                drop-shadow-offset-y: 10px;
+                drop-shadow-color: #00000080;
+                clip: true;
+                // The lit top edge.
+                Rectangle {
+                    y: 0;
+                    height: 1px;
+                    x: 28px;
+                    width: parent.width - 56px;
+                    background: @linear-gradient(90deg, #FFFFFF00 0%, #FFFFFF26 50%, #FFFFFF00 100%);
+                }
                 HorizontalLayout {
-                    padding: 8px;
-                    NavTab { label: "首页"; d: Icons.home; selected: root.nav == 0; clicked => { root.nav = 0; } }
-                    NavTab { label: "关注"; d: Icons.heart; selected: root.nav == 1; clicked => { root.nav = 1; } }
-                    NavTab { label: "分类"; d: Icons.grid; selected: root.nav == 2; clicked => { root.nav = 2; } }
-                    NavTab { label: "历史"; d: Icons.clock; selected: root.nav == 3; clicked => { root.nav = 3; } }
-                    NavTab { label: "我的"; d: Icons.user; selected: root.nav == 4; clicked => { root.nav = 4; } }
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    alignment: stretch;
+                    NavTab { label: "首页"; d: NavIcons.home; face: #1F2025; selected: root.nav == 0; clicked => { root.nav = 0; } }
+                    NavTab { label: "关注"; d: NavIcons.heart; face: #1F2025; selected: root.nav == 1; clicked => { root.nav = 1; } }
+                    NavTab { label: "分类"; d: NavIcons.grid; face: #1F2025; selected: root.nav == 2; clicked => { root.nav = 2; } }
+                    NavTab { label: "历史"; d: NavIcons.clock; cut: NavIcons.hands; face: #1F2025; selected: root.nav == 3; clicked => { root.nav = 3; } }
+                    NavTab { label: "我的"; d: NavIcons.user; face: #1F2025; selected: root.nav == 4; clicked => { root.nav = 4; } }
                 }
             }
         }
