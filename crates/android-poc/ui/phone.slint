@@ -394,6 +394,8 @@ global MeIcons {
     out property <string> volume: "M4 9h4l5-4v14l-5-4H4z M16.5 9a4 4 0 0 1 0 6 M19 6.5a7.5 7.5 0 0 1 0 11";
     out property <string> device: "M3 5h18v11H3z M8 20h8 M12 16v4";
     out property <string> plus: "M5 12h14M12 5v14";
+    out property <string> scan: "M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 12h8";
+    out property <string> download: "M12 4v11M7 10l5 5 5-5M5 20h14";
 }
 
 // On/off, 40 × 22 with a 16 knob and 3 inside, as approved.
@@ -848,6 +850,18 @@ export component PhoneApp inherits Window {
     in property <string> offer-body;
     callback set-lan(bool);
     callback lan-rescan();
+    // 扫码登录 (page 5)
+    in property <string> qr-title;
+    in property <string> qr-app;
+    in property <image> qr-image;
+    in property <bool> qr-ready;
+    in property <bool> qr-expired;
+    in property <bool> qr-scanned;
+    in property <string> qr-status;
+    callback qr-refresh();
+    callback qr-close();
+    callback qr-save();
+    callback qr-web();
     callback lan-send(string);
     callback set-sync-overwrite(bool);
     callback answer-offer(bool);
@@ -983,6 +997,7 @@ export component PhoneApp inherits Window {
         if root.page == 2 { root.page = 0; return true; }
         if root.page == 3 { root.page = root.shield-return; return true; }
         if root.page == 4 { root.page = 0; return true; }
+        if root.page == 5 { root.qr-close(); return true; }
         if root.nav == 2 && root.area != "" { root.area = ""; return true; }
         if root.nav != 0 { root.nav = 0; return true; }
         return false;
@@ -1593,6 +1608,119 @@ export component PhoneApp inherits Window {
 
         // ---------------- Room ----------------
         // ---------------- 局域网同步 ----------------
+        if root.page == 5: Rectangle {
+            background: Theme.bg;
+            TouchArea { }
+            Rectangle {
+                y: root.top-inset;
+                height: 48px;
+                IconTap { x: 4px; d: Icons.back; size: 22px; weight: 2px; ink: Theme.text; clicked => { root.back(); } }
+                Text { x: 50px; text: root.qr-title; font-size: 20px; font-weight: Theme.w-strong; color: Theme.text; vertical-alignment: center; }
+            }
+            VerticalLayout {
+                y: root.top-inset + 48px;
+                height: parent.height - self.y - root.bottom-inset;
+                width: min(parent.width, 460px);
+                x: (parent.width - self.width) / 2;
+                alignment: start;
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 8px;
+                Segmented {
+                    options: ["扫码登录", "网页登录"];
+                    index: 0;
+                    picked(i) => { if i == 1 { self.index = 0; root.qr-web(); } }
+                }
+                Rectangle { height: 28px; }
+                HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 248px;
+                        height: 248px;
+                        border-radius: 16px;
+                        background: white;
+                        clip: true;
+                        if root.qr-ready: Image {
+                            width: 216px;
+                            height: 216px;
+                            source: root.qr-image;
+                            image-rendering: pixelated;
+                            opacity: root.qr-expired ? 0.15 : 1;
+                        }
+                        if !root.qr-ready && !root.qr-expired: Text { text: "正在获取…"; font-size: 13px; color: #8A8D96; }
+                        if root.qr-expired: Rectangle {
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 10px;
+                                HorizontalLayout { alignment: center; Icon { d: Icons.refresh; size: 28px; color: #111215; } }
+                                Text { text: "二维码已过期 · 点击刷新"; font-size: 14px; font-weight: Theme.w-strong; color: #111215; horizontal-alignment: center; }
+                            }
+                            TouchArea { clicked => { root.qr-refresh(); } }
+                        }
+                    }
+                }
+                Rectangle { height: 20px; }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    if root.qr-ready && !root.qr-expired: VerticalLayout {
+                        alignment: center;
+                        Icon { d: root.qr-scanned ? Icons.check : MeIcons.scan; size: 20px; color: root.qr-scanned ? #5BC98A : Theme.text; }
+                    }
+                    Label { text: root.qr-status; font-size: 16px; font-weight: Theme.w-strong; height: 24px; }
+                }
+                Rectangle { height: 8px; }
+                Text {
+                    text: "用" + root.qr-app + " App 扫一扫，在手机上确认登录。\n只有一台手机时，先保存二维码，\n再到 App 的扫一扫里从相册选它。";
+                    font-size: 13px;
+                    color: Theme.muted;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                }
+                Rectangle { height: 22px; }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 12px;
+                    Rectangle {
+                        width: sv.preferred-width + 36px;
+                        height: 34px;
+                        border-radius: 17px;
+                        background: Theme.accent;
+                        opacity: root.qr-ready && !root.qr-expired ? 1 : 0.4;
+                        sv := HorizontalLayout {
+                            alignment: center;
+                            spacing: 6px;
+                            VerticalLayout { alignment: center; Icon { d: MeIcons.download; size: 16px; color: Theme.on-accent; } }
+                            Label { text: "保存到相册"; font-weight: Theme.w-strong; ink: Theme.on-accent; }
+                        }
+                        TouchArea { enabled: root.qr-ready && !root.qr-expired; clicked => { root.qr-save(); } }
+                    }
+                    Rectangle {
+                        width: rf.preferred-width + 36px;
+                        height: 34px;
+                        border-radius: 17px;
+                        background: Theme.raised;
+                        rf := HorizontalLayout {
+                            alignment: center;
+                            spacing: 6px;
+                            VerticalLayout { alignment: center; Icon { d: Icons.refresh; size: 16px; color: Theme.text; } }
+                            Label { text: "刷新"; }
+                        }
+                        TouchArea { clicked => { root.qr-refresh(); } }
+                    }
+                }
+            }
+            Text {
+                y: parent.height - root.bottom-inset - 28px - self.height;
+                x: 20px;
+                width: parent.width - 40px;
+                text: "登录信息用系统密钥库加密，只存在这台手机上，\n同步时不会发出去。";
+                font-size: 12px;
+                color: Theme.muted;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+        }
         if root.page == 4: Rectangle {
             background: Theme.bg;
             Rectangle {

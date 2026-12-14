@@ -157,3 +157,13 @@ pub fn device_name() -> Option<String> {
 pub fn set_multicast(on: bool) {
     void_call("setMulticast", "(Z)V", &[JValue::Bool(on.into())]);
 }
+
+/// Save a QR code (`dark` is n×n, row by row) to the phone's pictures.
+pub fn save_qr(dark: &[u8], n: usize, name: &str) -> bool {
+    call("saveQr", |env, a| {
+        let arr = env.byte_array_from_slice(dark)?;
+        let name = env.new_string(name)?;
+        env.call_method(a, "saveQr", "([BILjava/lang/String;)Z", &[JValue::Object(&arr), JValue::Int(n as i32), JValue::Object(&name)])?.z()
+    })
+    .unwrap_or(false)
+}

@@ -154,6 +154,14 @@ struct App {
     /// The window is gone (app in the background, not in a small window).
     hidden: Cell<bool>,
     events_timer: slint::Timer,
+    // 扫码登录 (Bilibili and Douyu).
+    qr_timer: slint::Timer,
+    qr_gen: Cell<u64>,
+    qr_site: Cell<&'static str>,
+    qr_key: RefCell<String>,
+    qr_text: RefCell<String>,
+    qr_polling: Cell<bool>,
+    douyu_qr: Arc<tokio::sync::Mutex<Option<live_core::sites::douyu::login::QrSession>>>,
     // 醒目留言: shown cards and, per card, its id and time span (ms).
     scs: Rc<VecModel<Sc>>,
     sc_times: RefCell<Vec<(String, i64, i64)>>,
@@ -234,6 +242,13 @@ fn android_main(android: slint::android::AndroidApp) {
         retry_timer: slint::Timer::default(),
         hidden: Cell::new(false),
         events_timer: slint::Timer::default(),
+        qr_timer: slint::Timer::default(),
+        qr_gen: Cell::new(0),
+        qr_site: Cell::new("bilibili"),
+        qr_key: RefCell::default(),
+        qr_text: RefCell::default(),
+        qr_polling: Cell::new(false),
+        douyu_qr: Arc::default(),
         scs: Rc::new(VecModel::default()),
         sc_times: RefCell::default(),
         said: RefCell::default(),
@@ -384,6 +399,14 @@ fn android_main(android: slint::android::AndroidApp) {
     });
     let a = app.clone();
     ui.on_account(move |i| a.account_tapped(i as usize));
+    let a = app.clone();
+    ui.on_qr_refresh(move || a.qr_start());
+    let a = app.clone();
+    ui.on_qr_close(move || a.qr_close());
+    let a = app.clone();
+    ui.on_qr_save(move || a.qr_save());
+    let a = app.clone();
+    ui.on_qr_web(move || a.qr_web());
     let a = app.clone();
     ui.on_logout(move |i| a.logout(i as usize));
     let a = app.clone();
@@ -1768,7 +1791,167 @@ impl App {
             }
             return;
         }
-        java::open_login(id, &login_page(id));
+        match id {
+            "bilibili" | "douyu" => self.qr_open(id),
+            // Their pages show phones no QR code: log in on the page itself.
+            _ => java::open_login(id, &login_page(id)),
+        }
+    }
+
+    // ------------------------------------------------------------ 扫码登录
+
+    fn qr_open(&self, site: &'static str) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        self.qr_site.set(site);
+        ui.set_qr_title(login_page(site).title.into());
+        ui.set_qr_app(if site == "bilibili" { "哔哩哔哩" } else { "斗鱼" }.into());
+        ui.set_page(5);
+        self.qr_start();
+    }
+
+    fn qr_reset(&self, status: &str) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        ui.set_qr_ready(false);
+        ui.set_qr_expired(false);
+        ui.set_qr_scanned(false);
+        ui.set_qr_status(status.into());
+    }
+
+    fn qr_start(&self) {
+        self.qr_timer.stop();
+        let gen = self.qr_gen.get() + 1;
+        self.qr_gen.set(gen);
+        self.qr_reset("正在获取二维码…");
+        let site = self.qr_site.get();
+        let slot = self.douyu_qr.clone();
+        rt().spawn(async move {
+            // (text to encode, key to poll with; Douyu keeps its session in the slot)
+            let result = if site == "bilibili" {
+                live_core::sites::bilibili::login::generate().await
+            } else {
+                match live_core::sites::douyu::login::QrSession::start().await {
+                    Ok((session, url)) => {
+                        *slot.lock().await = Some(session);
+                        Ok((url, String::new()))
+                    }
+                    Err(e) => Err(e),
+                }
+            };
+            on_ui(move |app| {
+                if app.qr_gen.get() != gen {
+                    return;
+                }
+                let Some(ui) = app.ui.upgrade() else { return };
+                match result.and_then(|(text, key)| Ok((qr_image(&text)?, text, key))) {
+                    Ok((img, text, key)) => {
+                        ui.set_qr_image(img);
+                        ui.set_qr_ready(true);
+                        ui.set_qr_status("等待扫码".into());
+                        *app.qr_text.borrow_mut() = text;
+                        *app.qr_key.borrow_mut() = key;
+                        app.qr_polling.set(false);
+                        app.qr_timer.start(slint::TimerMode::Repeated, Duration::from_secs(2), || on_ui(|app| app.qr_poll()));
+                    }
+                    Err(e) => {
+                        ui.set_qr_expired(true);
+                        ui.set_qr_status(format!("获取二维码失败：{e:#}").into());
+                    }
+                }
+            });
+        });
+    }
+
+    fn qr_poll(&self) {
+        if self.qr_polling.replace(true) {
+            return;
+        }
+        let (gen, site) = (self.qr_gen.get(), self.qr_site.get());
+        let key = self.qr_key.borrow().clone();
+        let slot = self.douyu_qr.clone();
+        rt().spawn(async move {
+            use live_core::sites::{bilibili::login as bl, douyu::login as dl};
+            // Both sites' answers, as one shape: Ok(None) waiting, Ok(Some(..)) a change.
+            let result: anyhow::Result<(bool, bool, Option<String>)> = if site == "bilibili" {
+                bl::poll(&key).await.map(|p| match p {
+                    bl::Poll::Waiting => (false, false, None),
+                    bl::Poll::Scanned => (true, false, None),
+                    bl::Poll::Expired => (false, true, None),
+                    bl::Poll::Done(c) => (true, false, Some(c)),
+                })
+            } else {
+                let r = match slot.lock().await.as_mut() {
+                    Some(s) => s.poll().await,
+                    None => Ok(dl::Poll::Expired),
+                };
+                r.map(|p| match p {
+                    dl::Poll::Waiting => (false, false, None),
+                    dl::Poll::Scanned => (true, false, None),
+                    dl::Poll::Expired => (false, true, None),
+                    dl::Poll::Done(c) => (true, false, Some(c)),
+                })
+            };
+            on_ui(move |app| {
+                app.qr_polling.set(false);
+                if app.qr_gen.get() != gen {
+                    return;
+                }
+                let Some(ui) = app.ui.upgrade() else { return };
+                match result {
+                    Ok((_, _, Some(cookie))) => {
+                        app.qr_close();
+                        app.login_done(site, cookie);
+                    }
+                    Ok((_, true, None)) => {
+                        app.qr_timer.stop();
+                        ui.set_qr_expired(true);
+                        ui.set_qr_scanned(false);
+                        ui.set_qr_status("二维码已过期".into());
+                    }
+                    Ok((true, _, None)) => {
+                        ui.set_qr_scanned(true);
+                        ui.set_qr_status(format!("已扫码，请在{}里确认", ui.get_qr_app()).into());
+                    }
+                    Ok(_) => {}
+                    // Douyu's confirmation failures are final; a dropped poll is retried.
+                    Err(e) if e.to_string().contains('请') => {
+                        app.qr_timer.stop();
+                        ui.set_qr_expired(true);
+                        ui.set_qr_status(format!("{e}").into());
+                    }
+                    Err(e) => log::warn!("qr poll: {e:#}"),
+                }
+            });
+        });
+    }
+
+    fn qr_close(&self) {
+        self.qr_timer.stop();
+        self.qr_gen.set(self.qr_gen.get() + 1);
+        if let Some(ui) = self.ui.upgrade() {
+            if ui.get_page() == 5 {
+                ui.set_page(0);
+            }
+        }
+    }
+
+    fn qr_save(&self) {
+        let text = self.qr_text.borrow().clone();
+        let name = format!("NeatLive-{}-login-{}.png", self.qr_site.get(), now_ms() / 1000);
+        let Ok(code) = qrcode::QrCode::new(text.as_bytes()) else { return };
+        let n = code.width();
+        let dark: Vec<u8> = code.to_colors().iter().map(|c| u8::from(*c == qrcode::Color::Dark)).collect();
+        if java::save_qr(&dark, n, &name) {
+            self.toast("已保存到相册，在 App 的扫一扫里从相册选它");
+        } else {
+            self.toast("保存失败，可以直接截图");
+        }
+    }
+
+    /// The same site's web login instead.
+    fn qr_web(&self) {
+        let site = self.qr_site.get();
+        self.qr_close();
+        java::open_login(site, &login_page(site));
     }
 
     fn login_done(&self, site: &str, cookie: String) {
@@ -1888,6 +2071,12 @@ impl App {
                 let cookie = e.get(2).cloned().unwrap_or_default();
                 self.login_done(&site, cookie);
             }
+            // 扫码登录 picked in a web login.
+            Some("qr") => match e.get(1).map(String::as_str) {
+                Some("bilibili") => self.qr_open("bilibili"),
+                Some("douyu") => self.qr_open("douyu"),
+                _ => {}
+            },
             Some("log") => log::info!("java: {}", e[1..].join(" ")),
             _ => {}
         }
@@ -2030,11 +2219,13 @@ const OPEN_LOGIN_JS: &str = r#"(function () {
   var tries = 0;
   var timer = setInterval(function () {
     tries++;
-    var text = document.body ? document.body.innerText : '';
-    if (tries > 40 || /APP登录|扫码登录|扫一扫|验证码登录|密码登录/.test(text)) { clearInterval(timer); return; }
-    var hit = Array.prototype.find.call(document.querySelectorAll('button,a,div,span'), function (e) {
-      return e.childElementCount === 0 && e.textContent.trim() === '登录' && e.offsetParent !== null;
+    // Stop once a login form shows (words of one hidden in the page don't count).
+    var leaves = Array.prototype.filter.call(document.querySelectorAll('button,a,div,span,p'), function (e) {
+      return e.childElementCount === 0 && e.offsetParent !== null;
     });
+    var open = leaves.some(function (e) { return /APP登录|扫码登录|扫一扫|验证码登录|密码登录/.test(e.textContent); });
+    if (tries > 40 || open) { clearInterval(timer); return; }
+    var hit = leaves.find(function (e) { return e.textContent.trim() === '登录'; });
     if (hit) hit.click();
   }, 500);
 })();"#;
@@ -2067,6 +2258,7 @@ fn login_page(site: &str) -> java::Login {
             url: "https://www.douyin.com/",
             cookie_urls: "https://live.douyin.com/ https://www.douyin.com/",
             done_key: "sessionid",
+            script: OPEN_LOGIN_JS,
             ..base
         },
         _ => java::Login {
@@ -2078,6 +2270,25 @@ fn login_page(site: &str) -> java::Login {
             ..base
         },
     }
+}
+
+/// A QR code as a crisp image, 6 px a module, no quiet zone (the page draws
+/// a white frame).
+fn qr_image(text: &str) -> anyhow::Result<slint::Image> {
+    let code = qrcode::QrCode::new(text.as_bytes())?;
+    let n = code.width();
+    let scale = 6usize;
+    let size = n * scale;
+    let mut buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(size as u32, size as u32);
+    let colors = code.to_colors();
+    let px = buf.make_mut_slice();
+    for y in 0..size {
+        for x in 0..size {
+            let v = if colors[(y / scale) * n + x / scale] == qrcode::Color::Dark { 0x11 } else { 0xFF };
+            px[y * size + x] = slint::Rgba8Pixel { r: v, g: v, b: v, a: 255 };
+        }
+    }
+    Ok(slint::Image::from_rgba8(buf))
 }
 
 fn now_ms() -> i64 {

@@ -260,6 +260,34 @@ public class MainActivity extends NativeActivity {
             bar.addView(done, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)));
             root.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)));
 
+            // Sites that also log in by QR code: the same switch as the app's
+            // QR page, with 网页登录 picked.
+            TextView toQr = null;
+            if (site.equals("bilibili") || site.equals("douyu")) {
+                LinearLayout seg = new LinearLayout(this);
+                seg.setPadding(dp(3), dp(3), dp(3), dp(3));
+                GradientDrawable segBg = new GradientDrawable();
+                segBg.setColor(bg);
+                segBg.setStroke(dp(1), Color.argb(0x14, 0xFF, 0xFF, 0xFF));
+                segBg.setCornerRadius(dp(10));
+                seg.setBackground(segBg);
+                toQr = label("扫码登录", 13, false, Color.rgb(0x99, 0x9C, 0xA7));
+                toQr.setGravity(Gravity.CENTER);
+                seg.addView(toQr, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+                TextView webTab = label("网页登录", 13, true, Color.rgb(0xF6, 0xF6, 0xF7));
+                webTab.setGravity(Gravity.CENTER);
+                GradientDrawable on = new GradientDrawable();
+                on.setColor(Color.rgb(0x26, 0x27, 0x2C));
+                on.setCornerRadius(dp(7));
+                webTab.setBackground(on);
+                LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+                wp.leftMargin = dp(2);
+                seg.addView(webTab, wp);
+                LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
+                sp.setMargins(dp(16), dp(4), dp(16), dp(10));
+                root.addView(seg, sp);
+            }
+
             WebView web = new WebView(this);
             WebSettings s = web.getSettings();
             s.setJavaScriptEnabled(true);
@@ -332,6 +360,19 @@ public class MainActivity extends NativeActivity {
                     main.postDelayed(this, 1000);
                 }
             };
+            if (toQr != null) {
+                toQr.setOnClickListener(v -> {
+                    if (finished[0]) return;
+                    finished[0] = true;
+                    events.add("qr\t" + site);
+                    cm.removeAllCookies(null);
+                    cm.flush();
+                    web.stopLoading();
+                    web.destroy();
+                    d.dismiss();
+                    login = null;
+                });
+            }
             done.setOnClickListener(v -> finish.run());
             back.setOnClickListener(v -> finish.run());
             d.setOnCancelListener(x -> finish.run());
@@ -347,6 +388,37 @@ public class MainActivity extends NativeActivity {
             web.loadUrl(url);
             main.postDelayed(poll, 1000);
         });
+    }
+
+    /**
+     * Save a QR code (n×n modules, 1 = dark) to Pictures/NeatLive, white with
+     * a quiet zone so a scanner reads it from the photo. Android 10 and later
+     * need no permission for this; older ones are refused.
+     */
+    public boolean saveQr(byte[] dark, int n, String name) {
+        if (Build.VERSION.SDK_INT < 29) return false;
+        int scale = 12, size = (n + 8) * scale;
+        int[] px = new int[size * size];
+        java.util.Arrays.fill(px, Color.WHITE);
+        for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++)
+                if (dark[y * n + x] != 0)
+                    for (int dy = 0; dy < scale; dy++)
+                        java.util.Arrays.fill(px, (4 * scale + y * scale + dy) * size + 4 * scale + x * scale, (4 * scale + y * scale + dy) * size + 4 * scale + (x + 1) * scale, Color.BLACK);
+        android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(px, size, size, android.graphics.Bitmap.Config.ARGB_8888);
+        android.content.ContentValues v = new android.content.ContentValues();
+        v.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name);
+        v.put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png");
+        v.put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/NeatLive");
+        android.content.ContentResolver cr = getContentResolver();
+        android.net.Uri uri = cr.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+        if (uri == null) return false;
+        try (java.io.OutputStream out = cr.openOutputStream(uri)) {
+            return out != null && bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out);
+        } catch (java.io.IOException e) {
+            cr.delete(uri, null, null);
+            return false;
+        }
     }
 
     /** Forget a site's web session (logging out). */

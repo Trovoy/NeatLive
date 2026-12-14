@@ -16,6 +16,7 @@ live-core = { path = "../live-core", default-features = false, features = ["rust
 mpv-player = { path = "../mpv-player" }
 neat-shared = { path = "../shared" }
 tokio = { workspace = true }
+qrcode = { version = "0.14", default-features = false }
 libloading = "0.9"
 android_logger = "0.15"
 log = "0.4"
