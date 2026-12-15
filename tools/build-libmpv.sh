@@ -92,6 +92,9 @@ if [ ! -f "$BUILD/ffmpeg.done" ]; then
     --enable-hwaccel=h264_d3d11va,h264_d3d11va2,hevc_d3d11va,hevc_d3d11va2,h264_dxva2,hevc_dxva2,h264_nvdec,hevc_nvdec \
     --enable-filter=abuffer,abuffersink,buffer,buffersink,aformat,format,anull,null,aresample,scale,volume \
     --extra-cflags="$CFLAGS" >"$BUILD/ffmpeg.log" 2>&1 || { tail -30 "$BUILD/ffmpeg.log"; exit 1; }
+  # FFmpeg records its configure line (with this computer's folders) in
+  # every library; nothing needs it.
+  sed -i 's/^#define FFMPEG_CONFIGURATION .*/#define FFMPEG_CONFIGURATION ""/' config.h
   make -j"$J" install >>"$BUILD/ffmpeg.log" 2>&1 || { tail -30 "$BUILD/ffmpeg.log"; exit 1; }
   touch "$BUILD/ffmpeg.done"
 fi
@@ -128,6 +131,8 @@ meson setup "$BUILD/mpv" "$SRC/mpv" --prefix="$P" --libdir=lib --buildtype=relea
   -Dlibcurl=disabled -Dc_args="$CFLAGS -DHAVE_DXGI_DEBUG_D3D11=1" \
   -Dc_link_args="-static -Wl,--gc-sections -s -lstdc++" >"$BUILD/mpv.log" 2>&1 \
   || { tail -40 "$BUILD/mpv.log"; exit 1; }
+# mpv records its meson options the same way.
+sed -i 's/^#define CONFIGURATION .*/#define CONFIGURATION ""/' "$BUILD/mpv/config.h"
 ninja -C "$BUILD/mpv" -j"$J" >>"$BUILD/mpv.log" 2>&1 || { tail -40 "$BUILD/mpv.log"; exit 1; }
 
 dll=$(ls "$BUILD"/mpv/libmpv-2.dll)

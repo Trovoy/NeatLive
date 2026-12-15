@@ -140,6 +140,9 @@ if [ ! -f "$BUILD/ffmpeg.done" ]; then
     --enable-filter=abuffer,abuffersink,buffer,buffersink,aformat,format,anull,null,aresample,scale,volume \
     --extra-cflags="$TARGET $CFLAGS -I$PM/include" --extra-ldflags="$TARGET -L$PM/lib" \
     >"$BUILD/ffmpeg.log" 2>&1 || { tail -30 "$BUILD/ffmpeg.log"; tail -30 "$BUILD/ffmpeg/ffbuild/config.log"; exit 1; }
+  # FFmpeg records its configure line (with this computer's folders) in
+  # every library; nothing needs it.
+  sed -i 's/^#define FFMPEG_CONFIGURATION .*/#define FFMPEG_CONFIGURATION ""/' config.h
   make -j"$J" install >>"$BUILD/ffmpeg.log" 2>&1 || { tail -30 "$BUILD/ffmpeg.log"; exit 1; }
   touch "$BUILD/ffmpeg.done"
 fi
@@ -163,6 +166,8 @@ meson setup "$BUILD/mpv" "$SRC/mpv" --cross-file="$CROSS" --prefix=/prefix --lib
   -Daaudio=enabled -Dopensles=enabled -Daudiotrack=enabled -Dlibavdevice=disabled \
   -Dc_link_args="-Wl,--gc-sections -s -lc++_static -lc++abi -Wl,--undefined=av_jni_set_java_vm -Wl,--export-dynamic-symbol=av_jni_set_java_vm" \
   >"$BUILD/mpv.log" 2>&1 || { tail -40 "$BUILD/mpv.log"; exit 1; }
+# mpv records its meson options the same way.
+sed -i 's/^#define CONFIGURATION .*/#define CONFIGURATION ""/' "$BUILD/mpv/config.h"
 ninja -C "$BUILD/mpv" -j"$J" >>"$BUILD/mpv.log" 2>&1 || { tail -40 "$BUILD/mpv.log"; exit 1; }
 
 mkdir -p "$OUT"
