@@ -118,6 +118,10 @@ pub struct Player {
     offscreen: RefCell<offscreen::Offscreen>,
     /// Size of the frame now in the offscreen buffer (0 until one is drawn).
     drawn: std::cell::Cell<(i32, i32)>,
+    /// Paused: the last frame is shown from the copy, not drawn again. With
+    /// Android's hardware decoder the frame is handed back once paused, and
+    /// drawing it again gives black.
+    paused: std::cell::Cell<bool>,
     /// Null while detached from any GL context (see detach_gl).
     render_ctx: std::cell::Cell<*mut ffi::RenderContext>,
     commands: mpsc::Sender<Command>,
@@ -178,6 +182,7 @@ impl Player {
             gl: RefCell::new(gl),
             offscreen,
             drawn: std::cell::Cell::new((0, 0)),
+            paused: std::cell::Cell::new(false),
             render_ctx: std::cell::Cell::new(render_ctx),
             commands,
             events,
@@ -268,7 +273,11 @@ impl Player {
     /// size spares mpv rebuilding its scalers for every new size, which is
     /// most of a frame's time.
     pub fn render_scaled(&self, x: i32, y: i32, width: i32, height: i32, render: (i32, i32), window_height: i32) -> Result<()> {
-        let (rw, rh) = render;
+        let (mut rw, mut rh) = render;
+        if self.paused.get() && self.drawn.get() != (0, 0) {
+            // Stretch the frame drawn before the pause onto the new size.
+            (rw, rh) = self.drawn.get();
+        }
         if width <= 0 || height <= 0 || rw <= 0 || rh <= 0 || !self.attached() {
             return Ok(());
         }
@@ -280,7 +289,7 @@ impl Player {
         // 240 Hz screen with scrolling danmaku over 30 fps video): unless mpv
         // has a new frame, or the size changed, copy the last one again.
         let fresh = unsafe { (self.client.api.mpv_render_context_update)(self.render_ctx.get()) } & ffi::UPDATE_FRAME != 0;
-        let redraw = fresh || self.drawn.get() != (rw, rh);
+        let redraw = (fresh && !self.paused.get()) || self.drawn.get() != (rw, rh);
         let result = match off.prepare(rw, rh) {
             // Rendered upright, as for the window, so the copy needs no flip.
             Some(fbo) => (if redraw { self.render_raw(fbo as i32, rw, rh, true) } else { Ok(()) }).map(|()| {
@@ -327,7 +336,11 @@ impl Player {
 
     /// Replace the current stream. Headers apply only to this load. Its
     /// events are tagged with `tag`.
+    /// A new stream starts playing, even after a pause.
     pub fn load(&self, url: &str, headers: &[(String, String)], tag: u64) -> Result<()> {
+        if self.paused.get() {
+            self.set_pause(false)?;
+        }
         ensure!(!url.trim().is_empty(), "Empty stream URL");
         self.send(Command::Load(
             CString::new(url)?,
@@ -343,6 +356,7 @@ impl Player {
 
     /// Pause or resume playback.
     pub fn set_pause(&self, paused: bool) -> Result<()> {
+        self.paused.set(paused);
         self.set_flag(c"pause", paused)
     }
 
