@@ -89,11 +89,6 @@ fn run_js<T>(script: &str, memory_mb: usize, f: impl FnOnce(&rquickjs::Ctx) -> R
     })
 }
 
-/// `a_bogus` for a query string.
-fn a_bogus(query: &str) -> Result<String> {
-    Ok(super::douyin_sign::a_bogus(query, UA))
-}
-
 fn random_token(len: usize) -> String {
     const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     let mut rng = rand::rng();
@@ -111,10 +106,20 @@ fn random_digits(len: usize) -> String {
 
 /// Build `base?query&msToken=…&a_bogus=…`.
 fn signed_url(base: &str, params: &[(&str, String)]) -> Result<String> {
+    signed_url_as(base, params, UA)
+}
+
+/// Search is checked against the browser that logged in: its requests
+/// claim the same browser as the login page (Chrome 131 on Windows), or
+/// Douyin answers with a captcha and no results.
+pub const SEARCH_UA: &str =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+fn signed_url_as(base: &str, params: &[(&str, String)], ua: &str) -> Result<String> {
     let mut pairs: Vec<(String, String)> = params.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
     pairs.push(("msToken".into(), random_token(107)));
     let query = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(&pairs).finish();
-    let ab = a_bogus(&query)?;
+    let ab = super::douyin_sign::a_bogus(&query, ua);
     let ab = url::form_urlencoded::byte_serialize(ab.as_bytes()).collect::<String>();
     Ok(format!("{base}?{query}&a_bogus={ab}"))
 }
@@ -570,29 +575,47 @@ impl LiveSite for Douyin {
 
     async fn search_rooms(&self, keyword: &str, page: u32) -> Result<PageResult<LiveRoomItem>> {
         let offset = ((page.max(1) - 1) * 10).to_string();
+        // Signed like the web page. When Douyin wants a captcha solved first
+        // it answers with no results and search_nil_type verify_check.
+        let params: Vec<(&str, String)> = [
+            ("device_platform", "webapp"),
+            ("aid", "6383"),
+            ("channel", "channel_pc_web"),
+            ("search_channel", "aweme_live"),
+            ("keyword", keyword),
+            ("search_source", "switch_tab"),
+            ("query_correct_type", "1"),
+            ("is_filter_search", "0"),
+            ("from_group_id", ""),
+            ("offset", &offset),
+            ("count", "10"),
+            ("pc_client_type", "1"),
+            ("version_code", "170400"),
+            ("version_name", "17.4.0"),
+            ("cookie_enabled", "true"),
+            ("screen_width", "1920"),
+            ("screen_height", "1080"),
+            ("browser_language", "zh-CN"),
+            ("browser_platform", "Win32"),
+            ("browser_name", "Chrome"),
+            ("browser_version", "131.0.0.0"),
+            ("browser_online", "true"),
+            ("engine_name", "Blink"),
+            ("engine_version", "131.0.0.0"),
+            ("os_name", "Windows"),
+            ("os_version", "10"),
+            ("cpu_core_num", "12"),
+            ("device_memory", "8"),
+            ("platform", "PC"),
+            ("downlink", "10"),
+            ("effective_type", "4g"),
+            ("round_trip_time", "100"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k, v.to_string()))
+        .collect();
         let req = client()
-            .get("https://www.douyin.com/aweme/v1/web/live/search/")
-            .query(&[
-                ("device_platform", "webapp"),
-                ("aid", "6383"),
-                ("channel", "channel_pc_web"),
-                ("search_channel", "aweme_live"),
-                ("keyword", keyword),
-                ("search_source", "switch_tab"),
-                ("query_correct_type", "1"),
-                ("is_filter_search", "0"),
-                ("offset", &offset),
-                ("count", "10"),
-                ("pc_client_type", "1"),
-                ("version_code", "170400"),
-                ("version_name", "17.4.0"),
-                ("cookie_enabled", "true"),
-                ("browser_language", "zh-CN"),
-                ("browser_platform", "Win32"),
-                ("browser_name", "Edge"),
-                ("browser_version", "125.0.0.0"),
-                ("platform", "PC"),
-            ])
+            .get(signed_url_as("https://www.douyin.com/aweme/v1/web/live/search/", &params, SEARCH_UA)?)
             .header("Authority", "www.douyin.com")
             .header("Accept", "application/json, text/plain, */*")
             .header("Cookie", {
@@ -600,15 +623,18 @@ impl LiveSite for Douyin {
                 if c.trim().is_empty() { web_cookie("").await } else { c }
             })
             .header("Referer", format!("https://www.douyin.com/search/{}?type=live", urlencoding::encode(keyword)))
-            .header("User-Agent", UA);
+            .header("User-Agent", SEARCH_UA);
         let text = http::get_text(req).await?;
         ensure!(!text.is_empty() && text != "blocked", "抖音搜索被限制，请稍后再试");
         let v: Value = serde_json::from_str(&text)?;
+        if v["search_nil_info"].str_of("search_nil_type") == "verify_check" {
+            bail!("抖音要求先完成验证才能搜索");
+        }
         if v.i64_of("status_code") == 2483 {
             if user_cookie().trim().is_empty() {
-                bail!("抖音搜索需要登录：请在 设置 → 账号 里配置抖音 Cookie");
+                bail!("抖音搜索需要先登录抖音");
             }
-            bail!("抖音 Cookie 已失效，请在 设置 → 账号 里重新配置");
+            bail!("抖音登录已失效，请重新登录");
         }
         let mut items = Vec::new();
         for item in v["data"].as_array().into_iter().flatten() {
@@ -794,7 +820,7 @@ mod tests {
 
     #[test]
     fn a_bogus_signs() {
-        let s = a_bogus("aid=6383&live_id=1").unwrap();
+        let s = super::super::douyin_sign::a_bogus("aid=6383&live_id=1", UA);
         assert!(s.len() > 100, "{s}");
     }
 

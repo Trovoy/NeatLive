@@ -579,14 +579,15 @@ impl App {
                     Err(e) => {
                         log::error!("feed {k} page {page}: {e:#}");
                         if page == 1 {
-                            app.set_feed_status(
-                                k,
-                                match k {
-                                    HOME => "加载失败，点右上角刷新重试",
-                                    AREA => "加载失败，点右上角刷新重试",
-                                    _ => "搜索失败，换个关键词或稍后再试",
-                                },
-                            );
+                            // A site's own reason (in Chinese: login needed, a
+                            // captcha) says more than the generic line.
+                            let own = e.to_string();
+                            let text = match k {
+                                HOME | AREA => "加载失败，点右上角刷新重试",
+                                _ if !own.is_ascii() => own.as_str(),
+                                _ => "搜索失败，换个关键词或稍后再试",
+                            };
+                            app.set_feed_status(k, text);
                         }
                     }
                 }
@@ -2559,7 +2560,8 @@ const ACCOUNT_NAMES: [&str; 4] = ["哔哩哔哩", "斗鱼", "抖音", "快手"];
 
 /// A desktop browser: the platforms' computer login pages offer password
 /// and SMS login, which their phone pages hand off to their own apps.
-const DESKTOP_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+/// Douyin search must claim the same browser as its login page.
+const DESKTOP_UA: &str = live_core::sites::douyin::SEARCH_UA;
 
 /// Clicks the page's own "登录" button until a login dialog shows (Kuaishou
 /// opens on its live page without one).
