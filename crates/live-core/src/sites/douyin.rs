@@ -537,23 +537,12 @@ fn heartbeat_frame() -> Vec<u8> {
 
 /// A search on www.douyin.com, as its web page asks: live rooms
 /// (aweme_live) or users (aweme_user_web). Needs a login.
-async fn search(keyword: &str, page: u32, channel: &str, kind: &str) -> Result<Value> {
-    let path = if kind == "live" { "live" } else { "discover" };
-    let offset = ((page.max(1) - 1) * 10).to_string();
-    // Signed like the web page. When Douyin wants a captcha solved first
-    // it answers with no results and search_nil_type verify_check.
-    let params: Vec<(&str, String)> = [
+/// The query the web page sends with its API calls, then `extra`.
+fn web_params<'a>(extra: &[(&'a str, &str)]) -> Vec<(&'a str, String)> {
+    let base = [
         ("device_platform", "webapp"),
         ("aid", "6383"),
         ("channel", "channel_pc_web"),
-        ("search_channel", channel),
-        ("keyword", keyword),
-        ("search_source", "switch_tab"),
-        ("query_correct_type", "1"),
-        ("is_filter_search", "0"),
-        ("from_group_id", ""),
-        ("offset", &offset),
-        ("count", "10"),
         ("pc_client_type", "1"),
         ("version_code", "170400"),
         ("version_name", "17.4.0"),
@@ -575,10 +564,40 @@ async fn search(keyword: &str, page: u32, channel: &str, kind: &str) -> Result<V
         ("downlink", "10"),
         ("effective_type", "4g"),
         ("round_trip_time", "100"),
-    ]
-    .into_iter()
-    .map(|(k, v)| (k, v.to_string()))
-    .collect();
+    ];
+    base.iter().chain(extra).map(|(k, v)| (*k, v.to_string())).collect()
+}
+
+/// The logged-in user's own profile, as the web page asks for it. With
+/// no valid login the reply has no user.
+pub async fn profile_self(cookie: &str) -> Result<Value> {
+    let params = web_params(&[("publish_video_strategy_type", "2"), ("source", "channel_pc_web")]);
+    let req = client()
+        .get(signed_url_as("https://www.douyin.com/aweme/v1/web/user/profile/self/", &params, SEARCH_UA)?)
+        .header("Accept", "application/json, text/plain, */*")
+        .header("Cookie", cookie)
+        .header("Referer", "https://www.douyin.com/user/self")
+        .header("User-Agent", SEARCH_UA);
+    let text = http::get_text(req).await?;
+    ensure!(!text.is_empty() && text != "blocked", "抖音暂时不让查询，请稍后再试");
+    Ok(serde_json::from_str(&text)?)
+}
+
+async fn search(keyword: &str, page: u32, channel: &str, kind: &str) -> Result<Value> {
+    let path = if kind == "live" { "live" } else { "discover" };
+    let offset = ((page.max(1) - 1) * 10).to_string();
+    // Signed like the web page. When Douyin wants a captcha solved first
+    // it answers with no results and search_nil_type verify_check.
+    let params = web_params(&[
+        ("search_channel", channel),
+        ("keyword", keyword),
+        ("search_source", "switch_tab"),
+        ("query_correct_type", "1"),
+        ("is_filter_search", "0"),
+        ("from_group_id", ""),
+        ("offset", &offset),
+        ("count", "10"),
+    ]);
     let req = client()
         .get(signed_url_as(&format!("https://www.douyin.com/aweme/v1/web/{path}/search/"), &params, SEARCH_UA)?)
         .header("Authority", "www.douyin.com")

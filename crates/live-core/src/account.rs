@@ -52,28 +52,22 @@ async fn douyu_check(cookie: &str) -> Result<Check> {
     }
 }
 
+// The passport account page answers "用户不存在" for logins made by
+// scanning the code, so the web page's own profile call is asked instead.
 async fn douyin_check(cookie: &str) -> Result<Check> {
-    let v = http::get_json(
-        http::client()
-            .get("https://www.douyin.com/passport/web/account/info/")
-            .header("user-agent", DEFAULT_UA)
-            .header("referer", "https://www.douyin.com/")
-            .header("cookie", cookie),
-    )
-    .await?;
-    douyin_reply(&v)
+    douyin_reply(&crate::sites::douyin::profile_self(cookie).await?)
 }
 
 fn douyin_reply(v: &Value) -> Result<Check> {
-    let data = &v["data"];
-    match v.str_of("message").as_str() {
-        "success" => {
-            let name = [data.str_of("screen_name"), data.str_of("name")].into_iter().find(|s| !s.is_empty());
-            Ok(Check::Valid { name: name.unwrap_or_default(), face: data.str_of("avatar_url"), uid: 0, cookie: None })
+    let user = &v["user"];
+    match v.i64_of("status_code") {
+        0 if user.is_object() => {
+            let face = user["avatar_thumb"]["url_list"][0].as_str().unwrap_or_default().to_string();
+            Ok(Check::Valid { name: user.str_of("nickname"), face, uid: 0, cookie: None })
         }
-        // 1: the session has ended ("会话过期").
-        "error" if data.i64_of("error_code") == 1 => Ok(Check::Expired),
-        _ => bail!("抖音没有说清登录状态：{}", data.str_of("description")),
+        // 8: not logged in ("用户未登录").
+        8 => Ok(Check::Expired),
+        _ => bail!("抖音没有说清登录状态：{}", v.str_of("status_msg")),
     }
 }
 
@@ -113,11 +107,11 @@ mod tests {
 
     #[test]
     fn replies() {
-        let out = json!({"data":{"description":"会话过期，请重新登录","error_code":1},"message":"error"});
+        let out = json!({"status_code":8,"status_msg":"用户未登录","user":null});
         assert!(matches!(douyin_reply(&out).unwrap(), Check::Expired));
-        let ok = json!({"data":{"screen_name":"小明","avatar_url":"https://a/b.jpg"},"message":"success"});
-        assert!(matches!(douyin_reply(&ok).unwrap(), Check::Valid { name, .. } if name == "小明"));
-        assert!(douyin_reply(&json!({"message":"error","data":{"error_code":7}})).is_err());
+        let ok = json!({"status_code":0,"user":{"nickname":"小明","avatar_thumb":{"url_list":["https://a/b.jpg"]}}});
+        assert!(matches!(douyin_reply(&ok).unwrap(), Check::Valid { name, face, .. } if name == "小明" && face == "https://a/b.jpg"));
+        assert!(douyin_reply(&json!({"status_code":5,"status_msg":"x"})).is_err());
 
         let out = json!({"data":{"ownerInfo":{},"kshellBalance":{"result":6001}}});
         assert!(matches!(kuaishou_reply(&out).unwrap(), Check::Expired));
