@@ -2591,7 +2591,8 @@ export component PhoneApp inherits Window {
 
             // Landscape: two floating bars over the video.
             Rectangle {
-                opacity: root.chrome-shown ? 1 : 0;
+                // Gives way to a settings panel.
+                opacity: root.chrome-shown && root.sheet == 0 ? 1 : 0;
                 visible: root.wide && !root.pip && self.opacity > 0.01;
                 animate opacity { duration: 180ms; easing: ease-out; }
                 property <length> bar-w: min(660px, self.width - 48px);
@@ -2641,6 +2642,9 @@ export component PhoneApp inherits Window {
                     // Three groups: playback left, danmaku centre, picture right.
                     HorizontalLayout {
                         x: 8px;
+                        // Buttons are 44 tall: centred in the bar.
+                        y: (parent.height - 44px) / 2;
+                        height: 44px;
                         alignment: start;
                         IconTap { d: root.paused ? Icons.play : Icons.pause; size: 20px; weight: 2px; ink: Theme.player-text; clicked => { root.toggle-pause(); } }
                         IconTap { d: Icons.replay; size: 19px; ink: Theme.player-text; clicked => { root.reload(); } }
@@ -2649,12 +2653,18 @@ export component PhoneApp inherits Window {
                     HorizontalLayout {
                         x: (parent.width - self.preferred-width) / 2;
                         width: self.preferred-width;
+                        // Buttons are 44 tall: centred in the bar.
+                        y: (parent.height - 44px) / 2;
+                        height: 44px;
                         DanmakuBadge { on: root.dm-on; clicked => { root.dm-on = !root.dm-on; } }
                         IconTap { d: Icons.dm-settings; size: 19px; ink: Theme.player-text; clicked => { root.sheet = 5; } }
                     }
                     right-group := HorizontalLayout {
                         x: parent.width - 10px - self.preferred-width;
                         width: self.preferred-width;
+                        // Buttons are 44 tall: centred in the bar.
+                        y: (parent.height - 44px) / 2;
+                        height: 44px;
                         spacing: 2px;
                         VerticalLayout {
                             alignment: center;
@@ -2735,263 +2745,276 @@ export component PhoneApp inherits Window {
             animate opacity { duration: 200ms; easing: ease-out; }
             TouchArea { clicked => { root.sheet = 0; } }
             LitSurface {
-                x: (parent.width - self.width) / 2;
+                // In landscape a panel at the right, clear of the middle of
+                // the picture; otherwise at the bottom.
+                // Landscape: where the bars are, right edge on theirs.
+                property <length> top: max(12px, root.top-inset);
+                property <length> room: root.wide ? parent.height - self.top - max(14px, root.bottom-inset)
+                    : parent.height - root.top-inset - root.bottom-inset - 28px;
+                x: root.wide ? (parent.width + min(660px, parent.width - 48px)) / 2 - self.width + (parent.on ? 0px : 48px)
+                    : (parent.width - self.width) / 2;
                 // Typing a group name: up top, clear of the keyboard.
-                y: (root.sheet-shown == 7 ? root.top-inset + 56px : parent.height - root.bottom-inset - (root.wide ? 8px : 14px) - self.height)
+                y: root.wide ? self.top + (self.room - self.height) / 2
+                    : (root.sheet-shown == 7 ? root.top-inset + 56px : parent.height - root.bottom-inset - 14px - self.height)
                     + (parent.on ? 0px : 56px);
-                animate y { duration: 260ms; easing: cubic-bezier(0.2, 0, 0, 1); }
-                width: min(parent.width - 28px, 460px);
-                height: sheet-col.preferred-height;
+                animate x, y { duration: 260ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+                width: root.wide ? min(380px, parent.width * 0.45) : min(parent.width - 28px, 460px);
+                height: min(sheet-col.preferred-height, self.room);
                 radius: 16px;
                 fill: Theme.panel;
                 drop-shadow-blur: 24px;
                 drop-shadow-offset-y: 8px;
                 drop-shadow-color: #00000066;
                 TouchArea { }
-                sheet-col := VerticalLayout {
-                    padding: 8px;
-                    spacing: 2px;
-                    HorizontalLayout {
-                        padding-left: 12px;
-                        padding-right: 12px;
-                        Text {
-                            height: 44px;
-                            text: root.sheet-shown == 1 ? "默认清晰度"
-                                : root.sheet-shown == 2 ? "屏蔽用户「" + root.block-name + "」？"
-                                : root.sheet-shown == 4 ? "退出" + ["哔哩哔哩", "斗鱼", "抖音", "快手"][root.logout-site] + "账号？"
-                                : root.sheet-shown == 5 ? "弹幕设置"
-                                : root.sheet-shown == 6 ? "把「" + root.move-name + "」移到"
-                                : root.sheet-shown == 7 ? "新建分组"
-                                : root.sheet-shown == 8 ? root.offer-title
-                                : "NeatLive " + root.version;
-                            font-size: 15px;
-                            font-weight: Theme.w-strong;
-                            color: Theme.text;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                    }
-                    if root.sheet-shown == 1: VerticalLayout {
+                // Scrolls when it is taller than the room it has (landscape).
+                Flickable {
+                    content-height: sheet-col.preferred-height;
+                    sheet-col := VerticalLayout {
+                        width: parent.width;
+                        padding: 8px;
                         spacing: 2px;
-                        for name[i] in ["最高", "中等", "最低"]: Rectangle {
-                            height: 46px;
-                            border-radius: 8px;
-                            background: i == root.quality-pref ? Theme.accent-soft : qa.pressed ? Theme.hover : transparent;
-                            qa := TouchArea {
-                                clicked => {
-                                    root.quality-pref = i;
-                                    root.set-quality-pref(i);
-                                    root.sheet = 0;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            Text {
+                                height: 44px;
+                                text: root.sheet-shown == 1 ? "默认清晰度"
+                                    : root.sheet-shown == 2 ? "屏蔽用户「" + root.block-name + "」？"
+                                    : root.sheet-shown == 4 ? "退出" + ["哔哩哔哩", "斗鱼", "抖音", "快手"][root.logout-site] + "账号？"
+                                    : root.sheet-shown == 5 ? "弹幕设置"
+                                    : root.sheet-shown == 6 ? "把「" + root.move-name + "」移到"
+                                    : root.sheet-shown == 7 ? "新建分组"
+                                    : root.sheet-shown == 8 ? root.offer-title
+                                    : "NeatLive " + root.version;
+                                font-size: 15px;
+                                font-weight: Theme.w-strong;
+                                color: Theme.text;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                        if root.sheet-shown == 1: VerticalLayout {
+                            spacing: 2px;
+                            for name[i] in ["最高", "中等", "最低"]: Rectangle {
+                                height: 46px;
+                                border-radius: 8px;
+                                background: i == root.quality-pref ? Theme.accent-soft : qa.pressed ? Theme.hover : transparent;
+                                qa := TouchArea {
+                                    clicked => {
+                                        root.quality-pref = i;
+                                        root.set-quality-pref(i);
+                                        root.sheet = 0;
+                                    }
+                                }
+                                Label {
+                                    x: 12px;
+                                    text: name;
+                                    font-size: 15px;
+                                    font-weight: i == root.quality-pref ? Theme.w-strong : Theme.w-normal;
+                                    ink: i == root.quality-pref ? Theme.accent : Theme.text;
+                                }
+                                if i == root.quality-pref: Icon {
+                                    x: parent.width - 32px;
+                                    d: Icons.check;
+                                    size: 18px;
+                                    weight: 2.2px;
+                                    color: Theme.accent;
                                 }
                             }
-                            Label {
-                                x: 12px;
-                                text: name;
-                                font-size: 15px;
-                                font-weight: i == root.quality-pref ? Theme.w-strong : Theme.w-normal;
-                                ink: i == root.quality-pref ? Theme.accent : Theme.text;
-                            }
-                            if i == root.quality-pref: Icon {
-                                x: parent.width - 32px;
-                                d: Icons.check;
-                                size: 18px;
-                                weight: 2.2px;
-                                color: Theme.accent;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                Text {
+                                    height: 34px;
+                                    text: "进入直播间时自动选择，进去后还能再换";
+                                    font-size: 12px;
+                                    color: Theme.dim;
+                                    vertical-alignment: center;
+                                }
                             }
                         }
-                        HorizontalLayout {
+                        if root.sheet-shown == 2: VerticalLayout {
+                            spacing: 10px;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                Text {
+                                    text: "这个用户发的弹幕都不再显示，可以在「我的 → 屏蔽词」里取消。";
+                                    font-size: 13px;
+                                    color: Theme.muted;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            HorizontalLayout {
+                                padding: 4px;
+                                spacing: 10px;
+                                Rectangle {
+                                    height: 44px;
+                                    border-radius: 8px;
+                                    background: Theme.raised;
+                                    Label { text: "取消"; font-size: 15px; }
+                                    TouchArea { clicked => { root.sheet = 0; } }
+                                }
+                                Rectangle {
+                                    height: 44px;
+                                    border-radius: 8px;
+                                    background: Theme.accent;
+                                    Label { text: "屏蔽"; font-size: 15px; font-weight: Theme.w-strong; ink: Theme.on-accent; }
+                                    TouchArea {
+                                        clicked => {
+                                            root.sheet = 0;
+                                            root.add-shield(true, root.block-name);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if root.sheet-shown == 4: VerticalLayout {
+                            SheetButtons {
+                                yes: "退出";
+                                danger: true;
+                                answered(yes) => { root.sheet = 0; if yes { root.logout(root.logout-site); } }
+                            }
+                        }
+                        if root.sheet-shown == 5: VerticalLayout {
+                            PhoneSlider {
+                                label: "字号";
+                                minimum: 12;
+                                maximum: 28;
+                                value <=> root.dm-font;
+                                value-text: root.dm-font;
+                                changed => { root.dm-changed(); }
+                            }
+                            PhoneSlider {
+                                label: "不透明度";
+                                minimum: 20;
+                                maximum: 100;
+                                step: 5;
+                                value <=> root.dm-opacity;
+                                value-text: root.dm-opacity + "%";
+                                changed => { root.dm-changed(); }
+                            }
+                            PhoneSlider {
+                                label: "速度";
+                                minimum: 50;
+                                maximum: 200;
+                                step: 25;
+                                value <=> root.dm-speed;
+                                value-text: root.dm-speed < 75 ? "慢" : root.dm-speed < 100 ? "较慢" : root.dm-speed == 100 ? "正常" : root.dm-speed <= 150 ? "较快" : "快";
+                                changed => { root.dm-changed(); }
+                            }
+                            VerticalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                padding-top: 4px;
+                                padding-bottom: 8px;
+                                spacing: 8px;
+                                HorizontalLayout { height: 20px; Label { text: "显示区域"; font-size: 14px; } Rectangle { } }
+                                Segmented { options: ["1/4", "半屏", "3/4", "全屏"]; index <=> root.dm-area; picked => { root.dm-changed(); } }
+                            }
+                            SheetSwitch { label: "描边"; checked <=> root.dm-stroke; toggled => { root.dm-changed(); } }
+                            SheetSwitch { label: "进直播间时显示弹幕"; checked <=> root.dm-auto; toggled => { root.dm-changed(); } }
+                        }
+                        if root.sheet-shown == 6: VerticalLayout {
+                            spacing: 2px;
+                            for t[i] in root.tags: SheetItem {
+                                text: t;
+                                selected: i == root.move-tag;
+                                clicked => { root.sheet = 0; root.move-follow(i); }
+                            }
+                            SheetItem {
+                                text: "未分组";
+                                selected: root.move-tag == -1;
+                                clicked => { root.sheet = 0; root.move-follow(-1); }
+                            }
+                            Rectangle { height: 9px; Rectangle { x: 12px; width: parent.width - 24px; height: 1px; background: #FFFFFF0D; } }
+                            SheetItem { text: "新建分组"; d: MeIcons.plus; ink: Theme.lite; clicked => { root.group-draft = ""; root.sheet = 7; } }
+                            SheetItem { text: "取消关注"; ink: #FF7A7F; clicked => { root.sheet = 0; root.unfollow-held(); } }
+                        }
+                        if root.sheet-shown == 7: HorizontalLayout {
+                            padding-left: 4px;
+                            padding-right: 4px;
+                            padding-bottom: 4px;
+                            spacing: 8px;
+                            Rectangle {
+                                height: 40px;
+                                border-radius: 12px;
+                                background: Theme.bg;
+                                border-width: 1px;
+                                border-color: group-input.has-focus ? Theme.accent.transparentize(0.4) : Theme.border;
+                                if root.group-draft == "" && group-input.preedit-text == "": Text {
+                                    x: 12px;
+                                    height: parent.height;
+                                    text: "分组名称";
+                                    color: Theme.dim;
+                                    font-size: 15px;
+                                    vertical-alignment: center;
+                                }
+                                FocusScope {
+                                    x: 12px;
+                                    width: parent.width - 24px;
+                                    key-pressed(e) => {
+                                        if e.text == Key.Back { keys.focus(); root.sheet = 0; return accept; }
+                                        return reject;
+                                    }
+                                    group-input := TextInput {
+                                        width: parent.width;
+                                        height: parent.height;
+                                        vertical-alignment: center;
+                                        font-size: 15px;
+                                        color: Theme.text;
+                                        single-line: true;
+                                        text <=> root.group-draft;
+                                        property <int> ticket: root.group-ticket;
+                                        changed ticket => { self.focus(); }
+                                        init => { self.focus(); }
+                                        accepted => {
+                                            if root.group-draft != "" { keys.focus(); root.sheet = 0; root.add-group(root.group-draft); }
+                                        }
+                                    }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: gl.width + 32px;
+                                    height: 34px;
+                                    border-radius: 17px;
+                                    background: root.group-draft == "" ? Theme.raised : Theme.accent;
+                                    gl := Label { text: "添加"; font-size: 14px; font-weight: Theme.w-strong; ink: root.group-draft == "" ? Theme.dim : Theme.on-accent; }
+                                    TouchArea {
+                                        clicked => {
+                                            if root.group-draft != "" { keys.focus(); root.sheet = 0; root.add-group(root.group-draft); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if root.sheet-shown == 8: VerticalLayout {
+                            spacing: 10px;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                Text { text: root.offer-body; font-size: 13px; color: Theme.muted; wrap: word-wrap; }
+                            }
+                            SheetButtons {
+                                no: "忽略";
+                                yes: "导入";
+                                answered(yes) => { root.sheet = 0; root.answer-offer(yes); }
+                            }
+                        }
+                        if root.sheet-shown == 3: HorizontalLayout {
                             padding-left: 12px;
                             padding-right: 12px;
                             Text {
-                                height: 34px;
-                                text: "进入直播间时自动选择，进去后还能再换";
-                                font-size: 12px;
-                                color: Theme.dim;
-                                vertical-alignment: center;
-                            }
-                        }
-                    }
-                    if root.sheet-shown == 2: VerticalLayout {
-                        spacing: 10px;
-                        HorizontalLayout {
-                            padding-left: 12px;
-                            padding-right: 12px;
-                            Text {
-                                text: "这个用户发的弹幕都不再显示，可以在「我的 → 屏蔽词」里取消。";
+                                text: "简洁、轻快的多平台直播聚合客户端。基于开源项目 dart_simple_live 用 Rust 重写，以 GPL-3.0 协议发布。\n\ngithub.com/Trovoy/NeatLive";
                                 font-size: 13px;
                                 color: Theme.muted;
                                 wrap: word-wrap;
                             }
                         }
-                        HorizontalLayout {
-                            padding: 4px;
-                            spacing: 10px;
-                            Rectangle {
-                                height: 44px;
-                                border-radius: 8px;
-                                background: Theme.raised;
-                                Label { text: "取消"; font-size: 15px; }
-                                TouchArea { clicked => { root.sheet = 0; } }
-                            }
-                            Rectangle {
-                                height: 44px;
-                                border-radius: 8px;
-                                background: Theme.accent;
-                                Label { text: "屏蔽"; font-size: 15px; font-weight: Theme.w-strong; ink: Theme.on-accent; }
-                                TouchArea {
-                                    clicked => {
-                                        root.sheet = 0;
-                                        root.add-shield(true, root.block-name);
-                                    }
-                                }
-                            }
-                        }
+                        Rectangle { height: 6px; }
                     }
-                    if root.sheet-shown == 4: VerticalLayout {
-                        SheetButtons {
-                            yes: "退出";
-                            danger: true;
-                            answered(yes) => { root.sheet = 0; if yes { root.logout(root.logout-site); } }
-                        }
-                    }
-                    if root.sheet-shown == 5: VerticalLayout {
-                        PhoneSlider {
-                            label: "字号";
-                            minimum: 12;
-                            maximum: 28;
-                            value <=> root.dm-font;
-                            value-text: root.dm-font;
-                            changed => { root.dm-changed(); }
-                        }
-                        PhoneSlider {
-                            label: "不透明度";
-                            minimum: 20;
-                            maximum: 100;
-                            step: 5;
-                            value <=> root.dm-opacity;
-                            value-text: root.dm-opacity + "%";
-                            changed => { root.dm-changed(); }
-                        }
-                        PhoneSlider {
-                            label: "速度";
-                            minimum: 50;
-                            maximum: 200;
-                            step: 25;
-                            value <=> root.dm-speed;
-                            value-text: root.dm-speed < 75 ? "慢" : root.dm-speed < 100 ? "较慢" : root.dm-speed == 100 ? "正常" : root.dm-speed <= 150 ? "较快" : "快";
-                            changed => { root.dm-changed(); }
-                        }
-                        VerticalLayout {
-                            padding-left: 12px;
-                            padding-right: 12px;
-                            padding-top: 4px;
-                            padding-bottom: 8px;
-                            spacing: 8px;
-                            HorizontalLayout { height: 20px; Label { text: "显示区域"; font-size: 14px; } Rectangle { } }
-                            Segmented { options: ["1/4", "半屏", "3/4", "全屏"]; index <=> root.dm-area; picked => { root.dm-changed(); } }
-                        }
-                        SheetSwitch { label: "描边"; hint: "亮画面上更好认"; checked <=> root.dm-stroke; toggled => { root.dm-changed(); } }
-                        SheetSwitch { label: "进直播间时显示弹幕"; checked <=> root.dm-auto; toggled => { root.dm-changed(); } }
-                    }
-                    if root.sheet-shown == 6: VerticalLayout {
-                        spacing: 2px;
-                        for t[i] in root.tags: SheetItem {
-                            text: t;
-                            selected: i == root.move-tag;
-                            clicked => { root.sheet = 0; root.move-follow(i); }
-                        }
-                        SheetItem {
-                            text: "未分组";
-                            selected: root.move-tag == -1;
-                            clicked => { root.sheet = 0; root.move-follow(-1); }
-                        }
-                        Rectangle { height: 9px; Rectangle { x: 12px; width: parent.width - 24px; height: 1px; background: #FFFFFF0D; } }
-                        SheetItem { text: "新建分组"; d: MeIcons.plus; ink: Theme.lite; clicked => { root.group-draft = ""; root.sheet = 7; } }
-                        SheetItem { text: "取消关注"; ink: #FF7A7F; clicked => { root.sheet = 0; root.unfollow-held(); } }
-                    }
-                    if root.sheet-shown == 7: HorizontalLayout {
-                        padding-left: 4px;
-                        padding-right: 4px;
-                        padding-bottom: 4px;
-                        spacing: 8px;
-                        Rectangle {
-                            height: 40px;
-                            border-radius: 12px;
-                            background: Theme.bg;
-                            border-width: 1px;
-                            border-color: group-input.has-focus ? Theme.accent.transparentize(0.4) : Theme.border;
-                            if root.group-draft == "" && group-input.preedit-text == "": Text {
-                                x: 12px;
-                                height: parent.height;
-                                text: "分组名称";
-                                color: Theme.dim;
-                                font-size: 15px;
-                                vertical-alignment: center;
-                            }
-                            FocusScope {
-                                x: 12px;
-                                width: parent.width - 24px;
-                                key-pressed(e) => {
-                                    if e.text == Key.Back { keys.focus(); root.sheet = 0; return accept; }
-                                    return reject;
-                                }
-                                group-input := TextInput {
-                                    width: parent.width;
-                                    height: parent.height;
-                                    vertical-alignment: center;
-                                    font-size: 15px;
-                                    color: Theme.text;
-                                    single-line: true;
-                                    text <=> root.group-draft;
-                                    property <int> ticket: root.group-ticket;
-                                    changed ticket => { self.focus(); }
-                                    init => { self.focus(); }
-                                    accepted => {
-                                        if root.group-draft != "" { keys.focus(); root.sheet = 0; root.add-group(root.group-draft); }
-                                    }
-                                }
-                            }
-                        }
-                        VerticalLayout {
-                            alignment: center;
-                            Rectangle {
-                                width: gl.width + 32px;
-                                height: 34px;
-                                border-radius: 17px;
-                                background: root.group-draft == "" ? Theme.raised : Theme.accent;
-                                gl := Label { text: "添加"; font-size: 14px; font-weight: Theme.w-strong; ink: root.group-draft == "" ? Theme.dim : Theme.on-accent; }
-                                TouchArea {
-                                    clicked => {
-                                        if root.group-draft != "" { keys.focus(); root.sheet = 0; root.add-group(root.group-draft); }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if root.sheet-shown == 8: VerticalLayout {
-                        spacing: 10px;
-                        HorizontalLayout {
-                            padding-left: 12px;
-                            padding-right: 12px;
-                            Text { text: root.offer-body; font-size: 13px; color: Theme.muted; wrap: word-wrap; }
-                        }
-                        SheetButtons {
-                            no: "忽略";
-                            yes: "导入";
-                            answered(yes) => { root.sheet = 0; root.answer-offer(yes); }
-                        }
-                    }
-                    if root.sheet-shown == 3: HorizontalLayout {
-                        padding-left: 12px;
-                        padding-right: 12px;
-                        Text {
-                            text: "简洁、轻快的多平台直播聚合客户端。基于开源项目 dart_simple_live 用 Rust 重写，以 GPL-3.0 协议发布。\n\ngithub.com/Trovoy/NeatLive";
-                            font-size: 13px;
-                            color: Theme.muted;
-                            wrap: word-wrap;
-                        }
-                    }
-                    Rectangle { height: 6px; }
                 }
             }
         }
