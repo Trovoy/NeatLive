@@ -1,7 +1,8 @@
 // Regenerates THIRD_PARTY_NOTICES.md from Cargo's dependency data.
 //   node tools/third-party-notices.mjs
-// Lists every crate the Windows build of NeatLive links (normal dependencies
-// only; build tools and test-only crates are left out), with its license.
+// Lists every crate the Windows and Android builds of NeatLive link (normal
+// dependencies only; build tools and test-only crates are left out), with its
+// license.
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -9,26 +10,35 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const meta = JSON.parse(
-  execFileSync("cargo", ["metadata", "--format-version", "1", "--filter-platform", "x86_64-pc-windows-msvc"], {
-    cwd: root,
-    maxBuffer: 256 * 1024 * 1024,
-  }).toString(),
-);
-
-const pkgs = new Map(meta.packages.map((p) => [p.id, p]));
-const nodes = new Map(meta.resolve.nodes.map((n) => [n.id, n]));
-const workspace = new Set(meta.workspace_members);
-const app = meta.resolve.nodes.find((n) => pkgs.get(n.id).name === "neat-live").id;
-
+// Each program with the platform it is built for.
+const programs = [
+  ["neat-live", "x86_64-pc-windows-msvc"],
+  ["neat-live-android", "aarch64-linux-android"],
+];
+const pkgs = new Map();
 const seen = new Set();
-const stack = [app];
-while (stack.length) {
-  const id = stack.pop();
-  if (seen.has(id)) continue;
-  seen.add(id);
-  for (const d of nodes.get(id).deps) {
-    if (d.dep_kinds.some((k) => k.kind === null)) stack.push(d.pkg);
+let workspace = new Set();
+for (const [program, platform] of programs) {
+  const meta = JSON.parse(
+    execFileSync("cargo", ["metadata", "--format-version", "1", "--filter-platform", platform], {
+      cwd: root,
+      maxBuffer: 256 * 1024 * 1024,
+    }).toString(),
+  );
+  for (const p of meta.packages) pkgs.set(p.id, p);
+  workspace = new Set(meta.workspace_members);
+  const nodes = new Map(meta.resolve.nodes.map((n) => [n.id, n]));
+  // Walked afresh for each platform: a crate pulls in other crates on each.
+  const visited = new Set();
+  const stack = [meta.resolve.nodes.find((n) => pkgs.get(n.id).name === program).id];
+  while (stack.length) {
+    const id = stack.pop();
+    if (visited.has(id)) continue;
+    visited.add(id);
+    seen.add(id);
+    for (const d of nodes.get(id).deps) {
+      if (d.dep_kinds.some((k) => k.kind === null)) stack.push(d.pkg);
+    }
   }
 }
 
@@ -45,7 +55,7 @@ const rows = crates.map((p) => {
 
 const text = `# 第三方组件与授权
 
-NeatLive 自己的代码按 GPL-3.0-or-later 授权；因为包含只按 GPL-3.0 授权的 Slint，编译出的程序整体按 [GPL-3.0](LICENSE) 发行。它用到的第三方组件如下，各自的版权归原作者所有。许可证原文见 [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt)。
+NeatLive 自己的代码按 GPL-3.0-or-later 授权；因为包含只按 GPL-3.0 授权的 Slint，编译出的程序（电脑版和手机版）整体按 [GPL-3.0](LICENSE) 发行。它用到的第三方组件如下，各自的版权归原作者所有。许可证原文见 [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt)。
 
 ## 随程序一起分发的文件
 
@@ -58,8 +68,16 @@ NeatLive 自己的代码按 GPL-3.0-or-later 授权；因为包含只按 GPL-3.0
 | [FreeType](https://freetype.org) 2.15.0 | FreeType License（FTL） | 字体光栅化 |
 | [HarfBuzz](https://github.com/harfbuzz/harfbuzz) 15.2.0 | MIT | 文字排版 |
 | [FriBidi](https://github.com/fribidi/fribidi) 1.0.18 | LGPL-2.1-or-later | 双向文字 |
-| [nv-codec-headers](https://github.com/FFmpeg/nv-codec-headers) | MIT | NVIDIA 硬件解码接口 |
-| GCC 运行库、mingw-w64 运行库 | GPL-3.0 附 GCC Runtime Library Exception；ZPL-2.1 等 | 编译器自带的运行库 |
+| [nv-codec-headers](https://github.com/FFmpeg/nv-codec-headers) | MIT | NVIDIA 硬件解码接口（只在电脑版） |
+| GCC 运行库、mingw-w64 运行库 | GPL-3.0 附 GCC Runtime Library Exception；ZPL-2.1 等 | 编译器自带的运行库（只在电脑版） |
+
+手机版的 \`libmpv.so\` 由 \`tools/build-libmpv-android.sh\` 用同样版本的 mpv、FFmpeg、libplacebo、libass、FreeType、HarfBuzz、FriBidi 编译，另外包含：
+
+| 组件 | 授权 | 说明 |
+| --- | --- | --- |
+| FFmpeg（手机版） | LGPL-3.0-or-later | 为了和 mbedTLS 一起使用，按 LGPL 第 3 版编译（\`--enable-version3\`） |
+| [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) v3.6.5 | Apache-2.0 | HTTPS。Android 没有可供原生库直接使用的 TLS 库 |
+| LLVM libc++ | Apache-2.0 WITH LLVM-exception | Android NDK 自带的 C++ 运行库，静态链接 |
 
 ## 编译进程序的脚本
 
@@ -77,7 +95,7 @@ NeatLive 自己的代码按 GPL-3.0-or-later 授权；因为包含只按 GPL-3.0
 
 ## 编译进程序的 Rust 库
 
-下表由 \`tools/third-party-notices.mjs\` 根据 Cargo 依赖自动生成，共 ${crates.length} 个。其中 Slint（界面库）按 GPL-3.0 授权使用；\`vendor/i-slint-renderer-skia\` 是 Slint 渲染器的修改版，同样按 GPL-3.0 发布。Skia 图形库经由 skia-safe / skia-bindings 编译进程序，Skia 本身以 BSD-3-Clause 授权。
+下表由 \`tools/third-party-notices.mjs\` 根据 Cargo 依赖自动生成，共 ${crates.length} 个。其中 Slint（界面库）按 GPL-3.0 授权使用；\`vendor/i-slint-renderer-skia\` 是 Slint 渲染器的修改版，\`vendor/i-slint-backend-android-activity\` 是 Slint 安卓后端的修改版，同样按 GPL-3.0 发布。Skia 图形库经由 skia-safe / skia-bindings 编译进程序，Skia 本身以 BSD-3-Clause 授权。
 
 | 库 | 版本 | 授权 |
 | --- | --- | --- |
@@ -123,7 +141,8 @@ const mpvRoot = process.env.MPV_BUILD_ROOT || "D:/Build/mpvlite";
 const msys = process.env.MSYS_PREFIX || "C:/msys64/ucrt64";
 const native = [
   ["mpv", `${mpvRoot}/src/mpv`, ["Copyright", "LICENSE.GPL", "LICENSE.LGPL"]],
-  ["FFmpeg", `${mpvRoot}/src/ffmpeg`, ["LICENSE.md", "COPYING.LGPLv2.1"]],
+  ["FFmpeg", `${mpvRoot}/src/ffmpeg`, ["LICENSE.md", "COPYING.LGPLv2.1", "COPYING.LGPLv3"]],
+  ["Mbed TLS (Android)", `${mpvRoot}/src/mbedtls`, ["LICENSE"]],
   ["libplacebo", `${mpvRoot}/src/libplacebo`, ["LICENSE"]],
   ["libass", `${mpvRoot}/src/libass`, ["COPYING"]],
   ["FriBidi", `${mpvRoot}/src/fribidi`, ["COPYING"]],

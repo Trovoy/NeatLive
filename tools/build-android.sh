@@ -76,9 +76,10 @@ done
   $(find $src/android/java -name "*.java")
 "$bt/d8$ext" --release --min-api 26 --lib "$jar" --output "$out" $(find "$out/classes" -name '*.class')
 
-# Resources and manifest.
+# Resources, manifest, and the license texts as assets.
+mkdir -p "$out/assets" && cp LICENSE THIRD_PARTY_LICENSES.txt "$out/assets/"
 "$bt/aapt2$exe" compile --dir $src/android/res -o "$out/res.zip"
-"$bt/aapt2$exe" link -o "$out/base.apk" -I "$jar" --manifest $src/android/AndroidManifest.xml \
+"$bt/aapt2$exe" link -o "$out/base.apk" -I "$jar" --manifest $src/android/AndroidManifest.xml -A "$out/assets" \
   --rename-manifest-package "$package" --min-sdk-version 26 --target-sdk-version 35 \
   --version-code $code --version-name "$version" "$out/res.zip"
 

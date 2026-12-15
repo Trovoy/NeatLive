@@ -247,12 +247,12 @@ README 截图中的画面来自开源动画电影 [Sintel](https://durian.blende
 
 ## 许可证
 
-本项目自己的代码按 [GPL-3.0-or-later](LICENSE) 授权，与原版相同。编译出的 `NeatLive.exe` 包含只按 GPL-3.0 授权的 Slint 界面库，所以整个程序按 **GPL-3.0** 发行。
+本项目自己的代码按 [GPL-3.0-or-later](LICENSE) 授权，与原版相同。编译出的电脑版和手机版都包含只按 GPL-3.0 授权的 Slint 界面库，所以整个程序按 **GPL-3.0** 发行。
 
 你可以自由使用、修改和再分发；分发修改后的版本时，也必须按 GPL-3.0 公开对应的全部源码。
 
 - 第三方组件清单：[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
-- 许可证与版权声明原文：[THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt)，正式版的压缩包里也附带一份
+- 许可证与版权声明原文：[THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt)，电脑版的压缩包和手机版的安装包里也各附带一份
 - 两份文件由 `tools/third-party-notices.mjs` 生成，依赖有变化时重新运行
 
 每个正式版都在发布页注明对应的提交。exe 里打包的 libmpv 按 [third_party/mpv/README.md](third_party/mpv/README.md) 列出的各库版本和提交从源码编译，对应源码可以从各库的官方仓库取得。更新记录见 [CHANGELOG.md](CHANGELOG.md)。
