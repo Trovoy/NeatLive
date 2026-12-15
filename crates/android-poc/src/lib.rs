@@ -185,6 +185,12 @@ struct App {
     lan_devices: Rc<VecModel<SyncDevice>>,
     sync_stage: RefCell<Option<(sync::Kind, bool, Vec<serde_json::Value>)>>,
     sync_waiting: RefCell<VecDeque<Offer>>,
+    // 更多: how the picture fills its box, a frame to read back at the next
+    // draw, and when the sleep timer stops playback.
+    fit: Cell<mpv_player::Fit>,
+    capture_wanted: Cell<bool>,
+    sleep_at: Cell<Option<std::time::Instant>>,
+    sleep_timer: slint::Timer,
 }
 
 /// A finished transfer waiting for 导入 or 忽略.
@@ -193,6 +199,13 @@ struct Offer {
     kind: sync::Kind,
     items: Vec<serde_json::Value>,
     overwrite: bool,
+}
+
+/// Saves a frame to the phone's pictures and says how it went.
+fn save_shot(frame: mpv_player::Frame) {
+    let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    let ok = java::save_frame(&frame.rgba, frame.width, frame.height, &format!("NeatLive_{millis}.jpg"));
+    on_ui(move |app| app.toast(if ok { "已保存到相册" } else { "截图保存失败" }));
 }
 
 #[unsafe(no_mangle)]
@@ -274,6 +287,10 @@ fn android_main(android: slint::android::AndroidApp) {
         lan_devices: Rc::new(VecModel::default()),
         sync_stage: RefCell::default(),
         sync_waiting: RefCell::default(),
+        fit: Cell::default(),
+        capture_wanted: Cell::new(false),
+        sleep_at: Cell::new(None),
+        sleep_timer: slint::Timer::default(),
         sites,
     });
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
@@ -372,6 +389,12 @@ fn android_main(android: slint::android::AndroidApp) {
     ui.on_leave_room(move || a.leave_room());
     let a = app.clone();
     ui.on_toggle_pause(move || a.toggle_pause());
+    let a = app.clone();
+    ui.on_screenshot(move || a.screenshot());
+    let a = app.clone();
+    ui.on_set_sleep(move |minutes| a.set_sleep(minutes));
+    let a = app.clone();
+    ui.on_set_ratio(move |i| a.set_ratio(i));
     let a = app.clone();
     ui.on_reload(move || {
         a.stop_retry();
@@ -2515,6 +2538,80 @@ impl App {
         }
     }
 
+    /// 截图: the frame at the stream's own size when mpv can give it, else
+    /// the frame as drawn (frames the hardware decoder hands straight to the
+    /// screen can't be read back by mpv).
+    fn screenshot(&self) {
+        let Some(snap) = self.player.borrow().as_ref().map(|p| p.snapshotter()) else { return };
+        std::thread::spawn(move || match snap.grab() {
+            Ok(frame) => save_shot(frame),
+            Err(e) => {
+                log::info!("screenshot-raw: {e:#}; reading the drawn frame");
+                on_ui(|app| {
+                    app.capture_wanted.set(true);
+                    if let Some(ui) = app.ui.upgrade() {
+                        ui.window().request_redraw();
+                    }
+                });
+            }
+        });
+    }
+
+    /// 画面比例: 适应, 填满, 拉伸, 16:9, 4:3. Kept for later rooms too.
+    fn set_ratio(&self, i: i32) {
+        use mpv_player::Fit;
+        let fit = match i {
+            1 => Fit::Fill,
+            2 => Fit::Stretch,
+            3 => Fit::Aspect(16, 9),
+            4 => Fit::Aspect(4, 3),
+            _ => Fit::Fit,
+        };
+        self.fit.set(fit);
+        if let Some(p) = self.player.borrow().as_ref() {
+            p.set_fit(fit);
+        }
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_ratio(i);
+            ui.window().request_redraw();
+        }
+    }
+
+    /// 定时关闭: playback stops after `minutes`; 0 turns it off.
+    fn set_sleep(&self, minutes: i32) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        ui.set_sleep_minutes(minutes);
+        if minutes <= 0 {
+            self.sleep_at.set(None);
+            self.sleep_timer.stop();
+            ui.set_sleep_left("".into());
+            return;
+        }
+        self.sleep_at.set(Some(std::time::Instant::now() + Duration::from_secs(minutes as u64 * 60)));
+        self.sleep_tick();
+        self.sleep_timer.start(slint::TimerMode::Repeated, Duration::from_secs(1), || {
+            APP.with(|a| {
+                if let Some(app) = a.borrow().as_ref() {
+                    app.sleep_tick();
+                }
+            })
+        });
+    }
+
+    fn sleep_tick(&self) {
+        let (Some(at), Some(ui)) = (self.sleep_at.get(), self.ui.upgrade()) else { return };
+        let left = at.saturating_duration_since(std::time::Instant::now()).as_secs();
+        if left == 0 {
+            self.set_sleep(0);
+            if self.room.borrow().is_some() {
+                self.leave_room();
+                self.toast("定时关闭：已停止播放");
+            }
+            return;
+        }
+        ui.set_sleep_left(format!("剩余 {}:{:02}", left / 60, left % 60).into());
+    }
+
     fn pick_quality(&self, i: usize) {
         let Some(ui) = self.ui.upgrade() else { return };
         let (site, detail, q) = {
@@ -2915,6 +3012,7 @@ fn install_renderer(ui: &PhoneApp, app: Rc<App>) {
                                 });
                             });
                             let _ = p.set_property(c"hwdec", "mediacodec,mediacodec-copy");
+                            p.set_fit(app.fit.get());
                             if let Some((url, headers)) = app.pending.borrow_mut().take() {
                                 if let Err(e) = p.load(&url, &headers, 1) {
                                     ui.set_status(format!("播放失败：{e:#}").into());
@@ -2942,6 +3040,17 @@ fn install_renderer(ui: &PhoneApp, app: Rc<App>) {
                     if w > 0 && h > 0 {
                         if let Err(e) = p.render_into(x, y, w, h, size.height as i32) {
                             log::error!("render: {e:#}");
+                        }
+                        if app.capture_wanted.take() {
+                            match p.capture() {
+                                Ok(frame) => {
+                                    std::thread::spawn(move || save_shot(frame));
+                                }
+                                Err(e) => {
+                                    let msg = format!("截图失败：{e:#}");
+                                    on_ui(move |app| app.toast(&msg));
+                                }
+                            }
                         }
                     }
                 }

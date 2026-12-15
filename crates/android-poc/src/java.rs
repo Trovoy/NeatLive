@@ -222,6 +222,22 @@ pub fn set_multicast(on: bool) {
     void_call("setMulticast", "(Z)V", &[JValue::Bool(on.into())]);
 }
 
+/// Save a video frame (RGBA, top row first) to the phone's pictures.
+pub fn save_frame(rgba: &[u8], width: u32, height: u32, name: &str) -> bool {
+    call("saveFrame", |env, a| {
+        let arr = env.byte_array_from_slice(rgba)?;
+        let name = env.new_string(name)?;
+        env.call_method(
+            a,
+            "saveFrame",
+            "([BIILjava/lang/String;)Z",
+            &[JValue::Object(&arr), JValue::Int(width as i32), JValue::Int(height as i32), JValue::Object(&name)],
+        )?
+        .z()
+    })
+    .unwrap_or(false)
+}
+
 /// Save a QR code (`dark` is n×n, row by row) to the phone's pictures.
 pub fn save_qr(dark: &[u8], n: usize, name: &str) -> bool {
     call("saveQr", |env, a| {

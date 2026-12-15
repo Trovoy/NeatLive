@@ -575,6 +575,28 @@ public class MainActivity extends NativeActivity {
         }
     }
 
+    /** Save a video frame (RGBA, top row first) to the phone's pictures. */
+    public boolean saveFrame(byte[] rgba, int w, int h, String name) {
+        if (Build.VERSION.SDK_INT < 29) return false;
+        android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
+        bmp.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(rgba));
+        android.content.ContentValues v = new android.content.ContentValues();
+        v.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name);
+        v.put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+        v.put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/NeatLive");
+        android.content.ContentResolver cr = getContentResolver();
+        android.net.Uri uri = cr.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+        if (uri == null) return false;
+        try (java.io.OutputStream out = cr.openOutputStream(uri)) {
+            return out != null && bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, out);
+        } catch (java.io.IOException e) {
+            cr.delete(uri, null, null);
+            return false;
+        } finally {
+            bmp.recycle();
+        }
+    }
+
     private int qrCount;
     private Runnable loginClose;
     private WebView loginWeb;

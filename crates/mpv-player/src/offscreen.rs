@@ -14,6 +14,7 @@ type Blit = unsafe extern "system" fn(i32, i32, i32, i32, i32, i32, i32, i32, u3
 type U = unsafe extern "system" fn(u32);
 type Rect4 = unsafe extern "system" fn(i32, i32, i32, i32);
 type Color4 = unsafe extern "system" fn(f32, f32, f32, f32);
+type ReadPixels = unsafe extern "system" fn(i32, i32, i32, i32, u32, u32, *mut c_void);
 const SCISSOR_TEST: u32 = 0x0C11;
 
 const FRAMEBUFFER: u32 = 0x8D40;
@@ -46,6 +47,28 @@ struct Fns {
     scissor: Rect4,
     clear_color: Color4,
     clear: U,
+    read_pixels: Option<ReadPixels>,
+}
+
+/// How the video fills its rectangle.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Fit {
+    /// Whole, at its own shape, with black bars.
+    #[default]
+    Fit,
+    /// Fills the rectangle; what overhangs is cut off.
+    Fill,
+    /// Stretched to the rectangle's shape.
+    Stretch,
+    /// Whole, at this shape (width, height) instead of its own.
+    Aspect(i32, i32),
+}
+
+/// A box of shape `aw`:`ah`, as large as fits in `bw`×`bh`, centred.
+fn fit_in(bw: i32, bh: i32, aw: i32, ah: i32) -> (i32, i32, i32, i32) {
+    let s = (bw as f32 / aw as f32).min(bh as f32 / ah as f32);
+    let (fw, fh) = ((aw as f32 * s).round() as i32, (ah as f32 * s).round() as i32);
+    ((bw - fw) / 2, (bh - fh) / 2, fw, fh)
 }
 
 pub(crate) struct Offscreen {
@@ -84,6 +107,7 @@ impl Offscreen {
                 scissor: f(get, c"glScissor")?,
                 clear_color: f(get, c"glClearColor")?,
                 clear: f(get, c"glClear")?,
+                read_pixels: f(get, c"glReadPixels"),
             })
         })();
         Self { fns, fbo: 0, tex: 0, size: (0, 0), cap: (0, 0) }
@@ -122,21 +146,26 @@ impl Offscreen {
     /// in the `dw`×`dh` rectangle, the rest of which is cleared to black, as
     /// mpv's own letterboxing would. Stretching the whole frame instead
     /// pulled the picture out of shape while a window resized.
-    pub(crate) fn blit_fit(&self, target: u32, x: i32, y: i32, dw: i32, dh: i32, video: (i32, i32)) {
+    pub(crate) fn blit_fit(&self, target: u32, x: i32, y: i32, dw: i32, dh: i32, video: (i32, i32), mode: Fit) {
         let (w, h) = self.size;
         let (vw, vh) = video;
         let Some(f) = self.fns.as_ref() else { return };
-        if (w, h) == (dw, dh) || vw <= 0 || vh <= 0 {
+        if vw <= 0 || vh <= 0 || ((w, h) == (dw, dh) && mode == Fit::Fit) {
             return self.blit(target, x, y, dw, dh);
         }
-        // The video fitted, centred, in a box.
-        let fit = |bw: i32, bh: i32| {
-            let s = (bw as f32 / vw as f32).min(bh as f32 / vh as f32);
-            let (fw, fh) = ((vw as f32 * s).round() as i32, (vh as f32 * s).round() as i32);
-            ((bw - fw) / 2, (bh - fh) / 2, fw, fh)
+        // Where the frame lies in the texture, and where it goes.
+        let (mut sx, mut sy, mut sw, mut sh) = fit_in(w, h, vw, vh);
+        let (tx, ty, tw, th) = match mode {
+            Fit::Fit => fit_in(dw, dh, vw, vh),
+            Fit::Aspect(aw, ah) if aw > 0 && ah > 0 => fit_in(dw, dh, aw, ah),
+            Fit::Aspect(..) => fit_in(dw, dh, vw, vh),
+            Fit::Stretch => (0, 0, dw, dh),
+            Fit::Fill => {
+                let (cx, cy, cw, ch) = fit_in(sw, sh, dw, dh);
+                (sx, sy, sw, sh) = (sx + cx, sy + cy, cw, ch);
+                (0, 0, dw, dh)
+            }
         };
-        let (sx, sy, sw, sh) = fit(w, h);
-        let (tx, ty, tw, th) = fit(dw, dh);
         unsafe {
             (f.bind_fb)(READ_FRAMEBUFFER, self.fbo);
             (f.bind_fb)(DRAW_FRAMEBUFFER, target);
@@ -147,6 +176,33 @@ impl Offscreen {
             (f.disable)(SCISSOR_TEST);
             (f.blit)(sx, sy, sx + sw, sy + sh, x + tx, y + ty, x + tx + tw, y + ty + th, COLOR_BUFFER_BIT, LINEAR as u32);
         }
+    }
+
+    /// The last frame drawn, top row first, as RGBA: the video's part of
+    /// the texture, at the size it was drawn.
+    pub(crate) fn read(&self, video: (i32, i32)) -> Option<(i32, i32, Vec<u8>)> {
+        let f = self.fns.as_ref()?;
+        let read = f.read_pixels?;
+        let (w, h) = self.size;
+        if self.fbo == 0 || w <= 0 || h <= 0 {
+            return None;
+        }
+        let (sx, sy, sw, sh) = if video.0 > 0 && video.1 > 0 { fit_in(w, h, video.0, video.1) } else { (0, 0, w, h) };
+        let row = sw as usize * 4;
+        let mut up = vec![0u8; row * sh as usize];
+        unsafe {
+            (f.bind_fb)(READ_FRAMEBUFFER, self.fbo);
+            read(sx, sy, sw, sh, RGBA, UNSIGNED_BYTE, up.as_mut_ptr().cast());
+        }
+        // GL reads bottom row first.
+        let mut out = Vec::with_capacity(up.len());
+        for r in up.chunks_exact(row).rev() {
+            out.extend_from_slice(r);
+        }
+        for px in out.chunks_exact_mut(4) {
+            px[3] = 255;
+        }
+        Some((sw, sh, out))
     }
 
     /// Copy the rendered frame onto the `dw`×`dh` rectangle at `(x, y)` (from

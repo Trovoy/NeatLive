@@ -20,6 +20,7 @@ mod gl_state;
 mod offscreen;
 mod ffi;
 pub use ffi::set_library_path;
+pub use offscreen::Fit;
 
 use anyhow::{ensure, Context, Result};
 use client::{Client, Command};
@@ -122,6 +123,7 @@ pub struct Player {
     /// Android's hardware decoder the frame is handed back once paused, and
     /// drawing it again gives black.
     paused: std::cell::Cell<bool>,
+    fit: std::cell::Cell<Fit>,
     /// Null while detached from any GL context (see detach_gl).
     render_ctx: std::cell::Cell<*mut ffi::RenderContext>,
     commands: mpsc::Sender<Command>,
@@ -183,6 +185,7 @@ impl Player {
             offscreen,
             drawn: std::cell::Cell::new((0, 0)),
             paused: std::cell::Cell::new(false),
+            fit: std::cell::Cell::new(Fit::Fit),
             render_ctx: std::cell::Cell::new(render_ctx),
             commands,
             events,
@@ -295,7 +298,7 @@ impl Player {
             Some(fbo) => (if redraw { self.render_raw(fbo as i32, rw, rh, true) } else { Ok(()) }).map(|()| {
                 self.drawn.set((rw, rh));
                 let v = self.client.video.load(std::sync::atomic::Ordering::Relaxed);
-                off.blit_fit(0, x, window_height - y - height, width, height, ((v >> 32) as i32, v as u32 as i32));
+                off.blit_fit(0, x, window_height - y - height, width, height, ((v >> 32) as i32, v as u32 as i32), self.fit.get());
             }),
             None => Err(anyhow::anyhow!("OpenGL framebuffer objects unavailable")),
         };
@@ -324,6 +327,23 @@ impl Player {
                 params.as_mut_ptr(),
             ))
         }
+    }
+
+    /// How the video fills the rectangle `render_into` draws it in.
+    pub fn set_fit(&self, fit: Fit) {
+        self.fit.set(fit);
+    }
+
+    /// The frame on screen, as drawn (window resolution). Call with the GL
+    /// context current, after `render_into`.
+    pub fn capture(&self) -> Result<Frame> {
+        let gl = self.gl.borrow();
+        let saved = gl.save();
+        let v = self.client.video.load(std::sync::atomic::Ordering::Relaxed);
+        let r = self.offscreen.borrow().read(((v >> 32) as i32, v as u32 as i32));
+        gl.restore(&saved);
+        let (w, h, rgba) = r.context("还没有画面")?;
+        Ok(Frame { width: w as u32, height: h as u32, rgba })
     }
 
     /// Optional timing feedback for hosts that can signal every buffer swap.

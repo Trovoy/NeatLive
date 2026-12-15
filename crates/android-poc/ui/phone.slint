@@ -436,6 +436,34 @@ component SearchKind inherits Rectangle {
 }
 
 // Icons only the phone's 我的 page uses (24-unit view box, like Icons).
+// 更多 (landscape).
+global MoreIcons {
+    out property <string> shot: "M4 8.5 A1.5 1.5 0 0 1 5.5 7 L8 7 L9.5 5 L14.5 5 L16 7 L18.5 7 A1.5 1.5 0 0 1 20 8.5 L20 17.5 A1.5 1.5 0 0 1 18.5 19 L5.5 19 A1.5 1.5 0 0 1 4 17.5 Z M15 12.5 A3 3 0 1 1 9 12.5 A3 3 0 1 1 15 12.5 Z";
+    out property <string> timer: "M20.5 13 A8.5 8.5 0 1 1 3.5 13 A8.5 8.5 0 1 1 20.5 13 Z M12 8.5 L12 13 L15 15 M9.5 2.5 L14.5 2.5";
+    out property <string> ratio: "M3.5 6.5 L20.5 6.5 L20.5 17.5 L3.5 17.5 Z M7 11.5 L7 9.5 L9 9.5 M17 12.5 L17 14.5 L15 14.5";
+}
+
+// A row of the 更多 menu: icon, name, and what it is set to.
+component MoreRow inherits Rectangle {
+    in property <string> d;
+    in property <string> text;
+    in property <string> value;
+    callback clicked;
+    height: 44px;
+    border-radius: 6px;
+    background: ta.pressed ? Theme.hover : transparent;
+    Icon { x: 10px; d: root.d; size: 18px; color: Theme.lite; }
+    Label { x: 38px; text: root.text; font-size: 14px; ink: Theme.player-text; }
+    if root.value != "": HorizontalLayout {
+        x: parent.width - 8px - self.preferred-width;
+        width: self.preferred-width;
+        spacing: 2px;
+        VerticalLayout { alignment: center; Label { height: 20px; text: root.value; font-size: 13px; ink: Theme.muted; } }
+        VerticalLayout { alignment: center; Icon { d: Icons.chevron-right; size: 14px; weight: 2px; color: #6E717B; } }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
 global MeIcons {
     out property <string> shield: "M12 3 L19 6 V11 C19 15.5 16 19 12 21 C8 19 5 15.5 5 11 V6 Z M9 12 L11 14 L15 10";
     out property <string> hd: "M3 6h18v12H3z M7 10v4 M7 12h3 M10 10v4 M14 10v4h2a2 2 0 0 0 0-4z";
@@ -1062,6 +1090,15 @@ export component PhoneApp inherits Window {
     in-out property <bool> chrome-shown: true;
     // 0 none, 1 quality, 2 line.
     in-out property <int> menu;
+    // 更多: which list it shows (0 the menu, 1 定时关闭, 2 画面比例), and
+    // what is set.
+    in-out property <int> more-view;
+    in-out property <int> sleep-minutes;
+    in property <string> sleep-left;
+    in-out property <int> ratio;
+    callback screenshot();
+    callback set-sleep(int);
+    callback set-ratio(int);
     out property <int> now-ms: floor(animation-tick() / 1ms);
     // Where mpv draws, in window coordinates.
     out property <length> video-x: 0px;
@@ -2683,12 +2720,22 @@ export component PhoneApp inherits Window {
                                 clicked => { root.menu = root.menu == 2 ? 0 : 2; }
                             }
                         }
-                        IconTap { d: Icons.more; size: 20px; ink: Theme.player-text; clicked => { root.soon("更多"); } }
+                        mo := IconTap {
+                            d: Icons.more;
+                            size: 20px;
+                            ink: Theme.player-text;
+                            border-radius: 8px;
+                            background: root.menu == 3 ? #FFFFFF14 : transparent;
+                            clicked => {
+                                root.more-view = 0;
+                                root.menu = root.menu == 3 ? 0 : 3;
+                            }
+                        }
                         IconTap { d: Icons.exit-fullscreen; size: 20px; ink: Theme.player-text; clicked => { root.set-fullscreen(false); } }
                     }
                 }
                 // Menus open upward from their chip.
-                if root.menu != 0: pop := PopoverSurface {
+                if root.menu == 1 || root.menu == 2: pop := PopoverSurface {
                     property <int> n: root.menu == 1 ? root.qualities.length : root.line-count;
                     // Rises out of its chip.
                     property <length> rise: 8px;
@@ -2725,6 +2772,83 @@ export component PhoneApp inherits Window {
                             TouchArea {
                                 clicked => {
                                     if root.menu == 1 { root.pick-quality(i); } else { root.pick-line(i); }
+                                    root.menu = 0;
+                                }
+                            }
+                        }
+                    }
+                }
+                // 更多: rises out of its button; its lists replace it in place.
+                if root.menu == 3: more := PopoverSurface {
+                    property <length> rise: 8px;
+                    init => { self.rise = 0; self.opacity = 1; }
+                    opacity: 0;
+                    animate rise { duration: 180ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+                    animate opacity { duration: 140ms; easing: ease-out; }
+                    width: 220px;
+                    height: root.more-view == 0 ? 12px + 3 * 44px : 12px + 36px + 5 * 38px;
+                    radius: 12px;
+                    x: mo.absolute-position.x + mo.width - self.width;
+                    y: bar.y - 8px - self.height + self.rise;
+                    if root.more-view == 0: VerticalLayout {
+                        padding: 6px;
+                        MoreRow {
+                            d: MoreIcons.shot;
+                            text: "截图";
+                            clicked => {
+                                root.menu = 0;
+                                root.screenshot();
+                            }
+                        }
+                        MoreRow {
+                            d: MoreIcons.timer;
+                            text: "定时关闭";
+                            value: root.sleep-minutes == 0 ? "未开启" : root.sleep-left;
+                            clicked => { root.more-view = 1; }
+                        }
+                        MoreRow {
+                            d: MoreIcons.ratio;
+                            text: "画面比例";
+                            value: ["适应", "填满", "拉伸", "16:9", "4:3"][root.ratio];
+                            clicked => { root.more-view = 2; }
+                        }
+                    }
+                    if root.more-view != 0: VerticalLayout {
+                        padding: 6px;
+                        Rectangle {
+                            height: 36px;
+                            HorizontalLayout {
+                                padding-left: 6px;
+                                spacing: 4px;
+                                alignment: start;
+                                VerticalLayout { alignment: center; Icon { d: Icons.back; size: 16px; weight: 2px; color: Theme.muted; } }
+                                VerticalLayout { alignment: center; Label { height: 20px; text: root.more-view == 1 ? "定时关闭" : "画面比例"; font-size: 13px; ink: Theme.muted; } }
+                            }
+                            TouchArea { clicked => { root.more-view = 0; } }
+                        }
+                        for i in 5: opt := Rectangle {
+                            property <int> minutes: [0, 15, 30, 60, 90][i];
+                            property <bool> on: root.more-view == 1 ? self.minutes == root.sleep-minutes : i == root.ratio;
+                            height: 38px;
+                            border-radius: 6px;
+                            background: self.on ? Theme.hover : transparent;
+                            Label {
+                                x: 10px;
+                                text: root.more-view == 1 ? (i == 0 ? "不开启" : opt.minutes + " 分钟") : ["适应", "填满", "拉伸", "16:9", "4:3"][i];
+                                font-size: 14px;
+                                font-weight: opt.on ? 600 : 450;
+                                ink: opt.on ? Theme.player-text : Theme.lite;
+                            }
+                            if opt.on: Icon {
+                                x: parent.width - 10px - self.width;
+                                d: Icons.check;
+                                size: 15px;
+                                weight: 2.2px;
+                                color: Theme.accent;
+                            }
+                            TouchArea {
+                                clicked => {
+                                    if root.more-view == 1 { root.set-sleep(opt.minutes); } else { root.set-ratio(i); }
                                     root.menu = 0;
                                 }
                             }
