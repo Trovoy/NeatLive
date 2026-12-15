@@ -109,6 +109,19 @@ fn signed_url(base: &str, params: &[(&str, String)]) -> Result<String> {
     signed_url_as(base, params, UA)
 }
 
+/// Douyin wants a captcha solved (on its own web page, with this login)
+/// before it searches again.
+#[derive(Debug)]
+pub struct NeedsVerify;
+
+impl std::fmt::Display for NeedsVerify {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("抖音需要先完成验证")
+    }
+}
+
+impl std::error::Error for NeedsVerify {}
+
 /// Search is checked against the browser that logged in: its requests
 /// claim the same browser as the login page (Chrome 131 on Windows), or
 /// Douyin answers with a captcha and no results.
@@ -522,6 +535,91 @@ fn heartbeat_frame() -> Vec<u8> {
 
 // ---------------------------------------------------------------- site
 
+/// A search on www.douyin.com, as its web page asks: live rooms
+/// (aweme_live) or users (aweme_user_web). Needs a login.
+async fn search(keyword: &str, page: u32, channel: &str, kind: &str) -> Result<Value> {
+    let path = if kind == "live" { "live" } else { "discover" };
+    let offset = ((page.max(1) - 1) * 10).to_string();
+    // Signed like the web page. When Douyin wants a captcha solved first
+    // it answers with no results and search_nil_type verify_check.
+    let params: Vec<(&str, String)> = [
+        ("device_platform", "webapp"),
+        ("aid", "6383"),
+        ("channel", "channel_pc_web"),
+        ("search_channel", channel),
+        ("keyword", keyword),
+        ("search_source", "switch_tab"),
+        ("query_correct_type", "1"),
+        ("is_filter_search", "0"),
+        ("from_group_id", ""),
+        ("offset", &offset),
+        ("count", "10"),
+        ("pc_client_type", "1"),
+        ("version_code", "170400"),
+        ("version_name", "17.4.0"),
+        ("cookie_enabled", "true"),
+        ("screen_width", "1920"),
+        ("screen_height", "1080"),
+        ("browser_language", "zh-CN"),
+        ("browser_platform", "Win32"),
+        ("browser_name", "Chrome"),
+        ("browser_version", "131.0.0.0"),
+        ("browser_online", "true"),
+        ("engine_name", "Blink"),
+        ("engine_version", "131.0.0.0"),
+        ("os_name", "Windows"),
+        ("os_version", "10"),
+        ("cpu_core_num", "12"),
+        ("device_memory", "8"),
+        ("platform", "PC"),
+        ("downlink", "10"),
+        ("effective_type", "4g"),
+        ("round_trip_time", "100"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k, v.to_string()))
+    .collect();
+    let req = client()
+        .get(signed_url_as(&format!("https://www.douyin.com/aweme/v1/web/{path}/search/"), &params, SEARCH_UA)?)
+        .header("Authority", "www.douyin.com")
+        .header("Accept", "application/json, text/plain, */*")
+        .header("Cookie", {
+            let c = user_cookie();
+            if c.trim().is_empty() { web_cookie("").await } else { c }
+        })
+        .header("Referer", format!("https://www.douyin.com/search/{}?type={kind}", urlencoding::encode(keyword)))
+        .header("User-Agent", SEARCH_UA);
+    let text = http::get_text(req).await?;
+    ensure!(!text.is_empty() && text != "blocked", "抖音搜索被限制，请稍后再试");
+    let v: Value = serde_json::from_str(&text)?;
+    if v["search_nil_info"].str_of("search_nil_type") == "verify_check" {
+        return Err(NeedsVerify.into());
+    }
+    if v.i64_of("status_code") == 2483 {
+        if user_cookie().trim().is_empty() {
+            bail!("抖音搜索需要先登录抖音");
+        }
+        bail!("抖音登录已失效，请重新登录");
+    }
+    Ok(v)
+}
+
+/// A search result for a live streamer: its room id, still to be turned
+/// into the web room number.
+const LIVE_ROOM: &str = "room:";
+
+/// The web room number (web_rid) of a live room.
+async fn web_rid_of(room_id: &str) -> Result<String> {
+    let req = client()
+        .get("https://webcast.amemv.com/webcast/room/reflow/info/")
+        .query(&[("type_id", "0"), ("live_id", "1"), ("room_id", room_id), ("app_id", "1128")])
+        .header("User-Agent", UA);
+    let v: Value = serde_json::from_str(&http::get_text(req).await?)?;
+    let rid = v["data"]["room"]["owner"].str_of("web_rid");
+    ensure!(!rid.is_empty(), "主播已经下播了");
+    Ok(rid)
+}
+
 #[async_trait]
 impl LiveSite for Douyin {
     fn id(&self) -> &'static str {
@@ -574,68 +672,7 @@ impl LiveSite for Douyin {
     }
 
     async fn search_rooms(&self, keyword: &str, page: u32) -> Result<PageResult<LiveRoomItem>> {
-        let offset = ((page.max(1) - 1) * 10).to_string();
-        // Signed like the web page. When Douyin wants a captcha solved first
-        // it answers with no results and search_nil_type verify_check.
-        let params: Vec<(&str, String)> = [
-            ("device_platform", "webapp"),
-            ("aid", "6383"),
-            ("channel", "channel_pc_web"),
-            ("search_channel", "aweme_live"),
-            ("keyword", keyword),
-            ("search_source", "switch_tab"),
-            ("query_correct_type", "1"),
-            ("is_filter_search", "0"),
-            ("from_group_id", ""),
-            ("offset", &offset),
-            ("count", "10"),
-            ("pc_client_type", "1"),
-            ("version_code", "170400"),
-            ("version_name", "17.4.0"),
-            ("cookie_enabled", "true"),
-            ("screen_width", "1920"),
-            ("screen_height", "1080"),
-            ("browser_language", "zh-CN"),
-            ("browser_platform", "Win32"),
-            ("browser_name", "Chrome"),
-            ("browser_version", "131.0.0.0"),
-            ("browser_online", "true"),
-            ("engine_name", "Blink"),
-            ("engine_version", "131.0.0.0"),
-            ("os_name", "Windows"),
-            ("os_version", "10"),
-            ("cpu_core_num", "12"),
-            ("device_memory", "8"),
-            ("platform", "PC"),
-            ("downlink", "10"),
-            ("effective_type", "4g"),
-            ("round_trip_time", "100"),
-        ]
-        .into_iter()
-        .map(|(k, v)| (k, v.to_string()))
-        .collect();
-        let req = client()
-            .get(signed_url_as("https://www.douyin.com/aweme/v1/web/live/search/", &params, SEARCH_UA)?)
-            .header("Authority", "www.douyin.com")
-            .header("Accept", "application/json, text/plain, */*")
-            .header("Cookie", {
-                let c = user_cookie();
-                if c.trim().is_empty() { web_cookie("").await } else { c }
-            })
-            .header("Referer", format!("https://www.douyin.com/search/{}?type=live", urlencoding::encode(keyword)))
-            .header("User-Agent", SEARCH_UA);
-        let text = http::get_text(req).await?;
-        ensure!(!text.is_empty() && text != "blocked", "抖音搜索被限制，请稍后再试");
-        let v: Value = serde_json::from_str(&text)?;
-        if v["search_nil_info"].str_of("search_nil_type") == "verify_check" {
-            bail!("抖音要求先完成验证才能搜索");
-        }
-        if v.i64_of("status_code") == 2483 {
-            if user_cookie().trim().is_empty() {
-                bail!("抖音搜索需要先登录抖音");
-            }
-            bail!("抖音登录已失效，请重新登录");
-        }
+        let v = search(keyword, page, "aweme_live", "live").await?;
         let mut items = Vec::new();
         for item in v["data"].as_array().into_iter().flatten() {
             let Some(raw) = item["lives"]["rawdata"].as_str() else { continue };
@@ -653,20 +690,35 @@ impl LiveSite for Douyin {
         Ok(PageResult { has_more: items.len() >= 10, items })
     }
 
+    /// Douyin's user search: streamers turn up whether or not they are live.
     async fn search_anchors(&self, keyword: &str, page: u32) -> Result<PageResult<LiveAnchorItem>> {
-        let rooms = self.search_rooms(keyword, page).await?;
-        Ok(PageResult {
-            has_more: rooms.has_more,
-            items: rooms
-                .items
-                .into_iter()
-                .map(|r| LiveAnchorItem { room_id: r.room_id, user_name: r.user_name, avatar: r.avatar, live_status: true })
-                .collect(),
-        })
+        let v = search(keyword, page, "aweme_user_web", "user").await?;
+        let items: Vec<LiveAnchorItem> = v["user_list"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|u| &u["user_info"])
+            .map(|u| {
+                // Only a live streamer has a room to go to; its number is
+                // looked up on the way in (room_detail).
+                let room = u.str_of("room_id_str");
+                let live = !room.is_empty() && room != "0";
+                LiveAnchorItem {
+                    room_id: if live { format!("{LIVE_ROOM}{room}") } else { String::new() },
+                    user_name: u.str_of("nickname"),
+                    avatar: first_url(&u["avatar_thumb"]),
+                    live_status: live,
+                }
+            })
+            .collect();
+        Ok(PageResult { has_more: v.i64_of("has_more") == 1 && !items.is_empty(), items })
     }
 
     async fn room_detail(&self, room_id: &str) -> Result<LiveRoomDetail> {
-        let web_rid = room_id.trim().to_string();
+        let web_rid = match room_id.trim().strip_prefix(LIVE_ROOM) {
+            Some(id) => web_rid_of(id).await?,
+            None => room_id.trim().to_string(),
+        };
         ensure!(web_rid.len() <= 16, "请使用抖音直播间网址里的房间号");
         let data = enter_room(&web_rid).await?;
         let room = &data["data"][0];

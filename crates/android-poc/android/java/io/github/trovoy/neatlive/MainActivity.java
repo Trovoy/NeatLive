@@ -324,8 +324,6 @@ public class MainActivity extends NativeActivity {
         main.post(() -> {
             if (login != null) return;
             CookieManager cm = CookieManager.getInstance();
-            cm.removeAllCookies(null);
-            cm.flush();
 
             Dialog d = new Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen);
             login = d;
@@ -419,9 +417,15 @@ public class MainActivity extends NativeActivity {
                     }
                 }, "NeatLiveQr");
             }
+            boolean desktop = userAgent != null && userAgent.contains("Windows");
             web.setWebViewClient(new WebViewClient() {
                 @Override
+                public void onPageStarted(WebView view, String u, android.graphics.Bitmap icon) {
+                    if (desktop) view.evaluateJavascript(DESKTOP_TRAITS, null);
+                }
+                @Override
                 public void onPageFinished(WebView view, String u) {
+                    if (desktop) view.evaluateJavascript(DESKTOP_TRAITS, null);
                     if (script != null && !script.isEmpty()) view.evaluateJavascript(script, null);
                 }
             });
@@ -457,8 +461,7 @@ public class MainActivity extends NativeActivity {
                     if (part.startsWith(doneKey + "=") && part.length() > doneKey.length() + 1) ok = true;
                 }
                 events.add("login\t" + site + "\t" + (ok ? cookie : ""));
-                cm.removeAllCookies(null);
-                cm.flush();
+                resetCookies(KEEP_DOUYIN, null);
                 web.stopLoading();
                 web.destroy();
                 d.dismiss();
@@ -488,8 +491,7 @@ public class MainActivity extends NativeActivity {
                     }
                     finished[0] = true;
                     events.add("qr\t" + site);
-                    cm.removeAllCookies(null);
-                    cm.flush();
+                    resetCookies(KEEP_DOUYIN, null);
                     web.stopLoading();
                     web.destroy();
                     d.dismiss();
@@ -513,8 +515,7 @@ public class MainActivity extends NativeActivity {
             loginClose = () -> {
                 if (finished[0]) return;
                 finished[0] = true;
-                cm.removeAllCookies(null);
-                cm.flush();
+                resetCookies(KEEP_DOUYIN, null);
                 web.stopLoading();
                 web.destroy();
                 d.dismiss();
@@ -531,8 +532,13 @@ public class MainActivity extends NativeActivity {
             }
             if (hidden) setLoginShown(d, false);
             d.show();
-            web.loadUrl(url);
-            main.postDelayed(poll, 1000);
+            // A fresh page: other sites' sessions go, Douyin keeps its device
+            // (logging in again there drops only the old login).
+            resetCookies(site.equals("douyin") ? DROP_DOUYIN_LOGIN : KEEP_DOUYIN, () -> {
+                if (finished[0]) return;
+                web.loadUrl(url);
+                main.postDelayed(poll, 1000);
+            });
         });
     }
 
@@ -629,10 +635,157 @@ public class MainActivity extends NativeActivity {
     }
 
     /** Forget a site's web session (logging out). */
-    public void clearWebCookies() {
+    public void clearWebCookies(String site) {
+        main.post(() -> resetCookies(site.equals("douyin") ? DROP_DOUYIN : KEEP_DOUYIN, null));
+    }
+
+    // Douyin judges a login by the device it comes from: a browser it has
+    // never seen asks for more checks. Its cookies stay across logins (only
+    // the login itself is dropped to log in again), until logging out.
+    private static final int KEEP_DOUYIN = 0, DROP_DOUYIN_LOGIN = 1, DROP_DOUYIN = 2;
+    private static final String[] DOUYIN_URLS = { "https://www.douyin.com/", "https://live.douyin.com/" };
+    private static final java.util.Set<String> DOUYIN_LOGIN = new java.util.HashSet<>(java.util.Arrays.asList(
+            "sessionid", "sessionid_ss", "sid_tt", "sid_guard", "uid_tt", "uid_tt_ss", "sid_ucp_v1", "ssid_ucp_v1",
+            "passport_auth_status", "passport_auth_status_ss", "odin_tt", "n_mh", "login_time", "passport_assist_user",
+            "d_ticket", "toutiao_sso_user", "toutiao_sso_user_ss", "sso_uid_tt", "sso_uid_tt_ss", "LOGIN_STATUS",
+            "_bd_ticket_crypt_cookie", "is_staff_user", "store-region", "store-region-src"));
+
+    private static java.util.LinkedHashMap<String, String> cookiePairs(String all, java.util.LinkedHashMap<String, String> into) {
+        if (all == null) return into;
+        for (String part : all.split(";")) {
+            String p = part.trim();
+            int eq = p.indexOf('=');
+            if (eq > 0) into.putIfAbsent(p.substring(0, eq), p);
+        }
+        return into;
+    }
+
+    private static void setDouyinCookie(CookieManager cm, String pair) {
+        cm.setCookie("https://www.douyin.com/", pair + "; Domain=.douyin.com; Path=/; Max-Age=31536000; Secure");
+    }
+
+    /** Clears the web pages' cookies, keeping Douyin's as asked; then runs then. */
+    private void resetCookies(int douyin, Runnable then) {
+        CookieManager cm = CookieManager.getInstance();
+        java.util.LinkedHashMap<String, String> keep = new java.util.LinkedHashMap<>();
+        if (douyin != DROP_DOUYIN) {
+            for (String u : DOUYIN_URLS) cookiePairs(cm.getCookie(u), keep);
+            if (douyin == DROP_DOUYIN_LOGIN) keep.keySet().removeAll(DOUYIN_LOGIN);
+        }
+        cm.removeAllCookies(done -> {
+            for (String p : keep.values()) setDouyinCookie(cm, p);
+            cm.flush();
+            if (then != null) then.run();
+        });
+    }
+
+    // The login pages claim a Windows browser (sites show their QR login to
+    // computers): the page sees a computer's traits too, not a phone's.
+    private static final String DESKTOP_TRAITS = "(function(){try{"
+            + "var d=function(o,k,v){try{Object.defineProperty(o,k,{get:function(){return v},configurable:true})}catch(e){}};"
+            + "var N=Navigator.prototype;d(N,'platform','Win32');d(N,'maxTouchPoints',0);"
+            + "var b=[{brand:'Google Chrome',version:'131'},{brand:'Chromium',version:'131'},{brand:'Not_A Brand',version:'24'}];"
+            + "if('userAgentData' in navigator){var h={brands:b,mobile:false,platform:'Windows',platformVersion:'10.0.0',architecture:'x86',bitness:'64',model:'',uaFullVersion:'131.0.0.0',fullVersionList:b};"
+            + "d(N,'userAgentData',{brands:b,mobile:false,platform:'Windows',getHighEntropyValues:function(){return Promise.resolve(h)},toJSON:function(){return {brands:b,mobile:false,platform:'Windows'}}});}"
+            + "}catch(e){}})();";
+
+    /**
+     * Douyin's own page with this login, to solve the captcha it asks for
+     * before searching; closing it reports the cookies as "verified".
+     */
+    public void openVerify(String site, String title, String url, String cookie, String userAgent) {
         main.post(() -> {
-            CookieManager.getInstance().removeAllCookies(null);
-            CookieManager.getInstance().flush();
+            if (login != null) return;
+            CookieManager cm = CookieManager.getInstance();
+            Dialog d = new Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen);
+            login = d;
+            int bg = Color.rgb(0x11, 0x12, 0x15);
+            LinearLayout root = new LinearLayout(this);
+            root.setOrientation(LinearLayout.VERTICAL);
+            root.setBackgroundColor(bg);
+            root.setFitsSystemWindows(true);
+            LinearLayout bar = new LinearLayout(this);
+            bar.setGravity(Gravity.CENTER_VERTICAL);
+            bar.setPadding(dp(4), 0, dp(16), 0);
+            TextView back = label("‹", 30, false, Color.rgb(0xF6, 0xF6, 0xF7));
+            back.setGravity(Gravity.CENTER);
+            back.setPadding(0, 0, 0, dp(4));
+            bar.addView(back, new LinearLayout.LayoutParams(dp(44), dp(44)));
+            TextView head = label(title, 18, true, Color.rgb(0xF6, 0xF6, 0xF7));
+            bar.addView(head, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            TextView done = label("完成", 14, true, Color.rgb(0x24, 0x14, 0x08));
+            done.setGravity(Gravity.CENTER);
+            done.setPadding(dp(16), 0, dp(16), 0);
+            GradientDrawable pill = new GradientDrawable();
+            pill.setColor(Color.rgb(0xFF, 0x90, 0x53));
+            pill.setCornerRadius(dp(17));
+            done.setBackground(pill);
+            bar.addView(done, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)));
+            root.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)));
+
+            WebView web = new WebView(this);
+            WebSettings s = web.getSettings();
+            s.setJavaScriptEnabled(true);
+            s.setDomStorageEnabled(true);
+            s.setMediaPlaybackRequiresUserGesture(true);
+            s.setUseWideViewPort(true);
+            s.setLoadWithOverviewMode(true);
+            s.setBuiltInZoomControls(true);
+            s.setDisplayZoomControls(false);
+            s.setUserAgentString(userAgent);
+            cm.setAcceptCookie(true);
+            cm.setAcceptThirdPartyCookies(web, true);
+            web.setWebViewClient(new WebViewClient() {
+                @Override
+                public void onPageStarted(WebView view, String u, android.graphics.Bitmap icon) {
+                    view.evaluateJavascript(DESKTOP_TRAITS, null);
+                }
+                @Override
+                public void onPageFinished(WebView view, String u) {
+                    view.evaluateJavascript(DESKTOP_TRAITS, null);
+                }
+            });
+            root.addView(web, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+            final boolean[] finished = {false};
+            Runnable finish = () -> {
+                if (finished[0]) return;
+                finished[0] = true;
+                java.util.LinkedHashMap<String, String> all = new java.util.LinkedHashMap<>();
+                for (String u : DOUYIN_URLS) cookiePairs(cm.getCookie(u), all);
+                events.add("verified\t" + site + "\t" + String.join("; ", all.values()));
+                cm.flush();
+                web.stopLoading();
+                web.destroy();
+                d.dismiss();
+                login = null;
+                loginWeb = null;
+            };
+            done.setOnClickListener(v -> finish.run());
+            back.setOnClickListener(v -> finish.run());
+            d.setOnCancelListener(x -> finish.run());
+            loginWeb = web;
+            loginClose = finish;
+            d.setContentView(root);
+            Window w = d.getWindow();
+            if (w != null) {
+                w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+                w.setStatusBarColor(bg);
+                w.setNavigationBarColor(bg);
+                w.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+            }
+            d.show();
+            // The page carries this login: cookies the app has and the page
+            // lacks (a login from before they were kept) are filled in.
+            resetCookies(KEEP_DOUYIN, () -> {
+                java.util.LinkedHashMap<String, String> have = new java.util.LinkedHashMap<>();
+                for (String u : DOUYIN_URLS) cookiePairs(cm.getCookie(u), have);
+                for (java.util.Map.Entry<String, String> e : cookiePairs(cookie, new java.util.LinkedHashMap<>()).entrySet()) {
+                    if (!have.containsKey(e.getKey())) setDouyinCookie(cm, e.getValue());
+                }
+                cm.flush();
+                if (!finished[0]) web.loadUrl(url);
+            });
         });
     }
 }

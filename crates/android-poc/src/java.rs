@@ -193,8 +193,21 @@ fn open_login_page(site: &str, l: &Login, hidden: bool) {
     });
 }
 
-pub fn clear_web_cookies() {
-    void_call("clearWebCookies", "()V", &[]);
+/// Logging out of a site: its web session goes.
+pub fn clear_web_cookies(site: &str) {
+    call("clearWebCookies", |env, a| {
+        let s = env.new_string(site)?;
+        env.call_method(a, "clearWebCookies", "(Ljava/lang/String;)V", &[JValue::Object(&s)]).map(|_| ())
+    });
+}
+
+/// Douyin's page with this login, to solve its captcha; reports "verified".
+pub fn open_verify(site: &str, title: &str, url: &str, cookie: &str, user_agent: &str) {
+    call("openVerify", |env, a| {
+        let s = [site, title, url, cookie, user_agent].into_iter().map(|s| env.new_string(s)).collect::<jni::errors::Result<Vec<_>>>()?;
+        let args: Vec<JValue> = s.iter().map(|s| JValue::Object(s)).collect();
+        env.call_method(a, "openVerify", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", &args).map(|_| ())
+    });
 }
 
 pub fn device_name() -> Option<String> {

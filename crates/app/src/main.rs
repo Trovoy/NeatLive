@@ -860,6 +860,12 @@ impl App {
 
     /// Follow or unfollow a streamer from the search results.
     fn follow_anchor(&self, ui: &AppWindow, a: AnchorItem) {
+        // Douyin's user search gives a room only while the streamer is live,
+        // and then by an id that the room page turns into its number.
+        if a.room_id.is_empty() || a.room_id.contains(':') {
+            self.show_toast(ui, "抖音主播要在直播时进直播间关注".to_string());
+            return;
+        }
         let f = Follow {
             site: a.site.to_string(),
             room_id: a.room_id.to_string(),
@@ -4239,6 +4245,10 @@ fn main() -> anyhow::Result<()> {
         let app = app.clone();
         ui.on_open_anchor(move |site, id| {
             let Some(ui) = app.ui.upgrade() else { return };
+            if id.is_empty() {
+                app.show_toast(&ui, "主播没在直播".to_string());
+                return;
+            }
             if let Some(site) = app.site_by_id(&site) {
                 app.open_room_on(&ui, site, id.to_string());
             }

@@ -437,6 +437,7 @@ component SearchKind inherits Rectangle {
 
 // Icons only the phone's 我的 page uses (24-unit view box, like Icons).
 global MeIcons {
+    out property <string> shield: "M12 3 L19 6 V11 C19 15.5 16 19 12 21 C8 19 5 15.5 5 11 V6 Z M9 12 L11 14 L15 10";
     out property <string> hd: "M3 6h18v12H3z M7 10v4 M7 12h3 M10 10v4 M14 10v4h2a2 2 0 0 0 0-4z";
     out property <string> chip: "M7 7h10v10H7z M10 3v4 M14 3v4 M10 17v4 M14 17v4 M3 10h4 M3 14h4 M17 10h4 M17 14h4";
     out property <string> background: "M3 5h18v12H3z M8 21h8 M12 17v4";
@@ -1092,6 +1093,9 @@ export component PhoneApp inherits Window {
     callback open-area-room(int);
     callback do-search();
     callback search-more();
+    // Douyin wants its captcha solved before it searches.
+    in property <bool> search-verify;
+    callback search-verify-open();
     callback open-search-room(int);
     callback open-search-anchor(int);
     callback set-shield-on(bool);
@@ -1604,7 +1608,7 @@ export component PhoneApp inherits Window {
                         }
                     }
                 }
-                if root.search-rows.length == 0: Text {
+                if root.search-rows.length == 0 && !root.search-verify: Text {
                     y: 110px;
                     height: 40px;
                     x: 32px;
@@ -1614,6 +1618,49 @@ export component PhoneApp inherits Window {
                     font-size: 14px;
                     horizontal-alignment: center;
                     wrap: word-wrap;
+                }
+            }
+            if root.search-verify: Rectangle {
+                y: root.top-inset + 153px;
+                height: parent.height - self.y;
+                background: Theme.bg;
+                TouchArea { }
+                VerticalLayout {
+                    alignment: start;
+                    padding-top: 64px;
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 56px;
+                            height: 56px;
+                            border-radius: 28px;
+                            background: Theme.panel;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            Icon { d: MeIcons.shield; size: 26px; weight: 1.8px; color: #C4C6CD; }
+                        }
+                    }
+                    Rectangle { height: 16px; }
+                    HorizontalLayout {
+                        alignment: center;
+                        Label { height: 22px; text: "抖音需要先完成验证"; font-size: 15px; ink: Theme.text; }
+                    }
+                    Rectangle { height: 20px; }
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 44px;
+                            border-radius: 12px;
+                            background: vt.pressed ? Theme.accent.darker(0.1) : Theme.accent;
+                            animate background { duration: 120ms; }
+                            HorizontalLayout {
+                                padding-left: 28px;
+                                padding-right: 28px;
+                                Label { text: "去验证"; font-size: 15px; font-weight: Theme.w-strong; ink: Theme.on-accent; }
+                            }
+                            vt := TouchArea { clicked => { root.search-verify-open(); } }
+                        }
+                    }
                 }
             }
         }

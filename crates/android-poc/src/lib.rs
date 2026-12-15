@@ -363,6 +363,8 @@ fn android_main(android: slint::android::AndroidApp) {
     let a = app.clone();
     ui.on_search_more(move || a.load_more(SEARCH));
     let a = app.clone();
+    ui.on_search_verify_open(move || a.search_verify());
+    let a = app.clone();
     ui.on_open_search_room(move |i| a.open_card(SEARCH, i as usize));
     let a = app.clone();
     ui.on_open_search_anchor(move |i| a.open_search_anchor(i as usize));
@@ -578,6 +580,11 @@ impl App {
                     }
                     Err(e) => {
                         log::error!("feed {k} page {page}: {e:#}");
+                        if page == 1 && k == SEARCH && e.is::<live_core::sites::douyin::NeedsVerify>() {
+                            if let Some(ui) = app.ui.upgrade() {
+                                ui.set_search_verify(true);
+                            }
+                        }
                         if page == 1 {
                             // A site's own reason (in Chinese: login needed, a
                             // captcha) says more than the generic line.
@@ -1142,7 +1149,31 @@ impl App {
         }
         let i = (ui.get_search_site() as usize).min(self.sites.len() - 1);
         let source = if ui.get_search_anchors() { Source::Anchors(q) } else { Source::Rooms(q) };
+        ui.set_search_verify(false);
         self.start_feed(SEARCH, self.sites[i].clone(), source, "正在搜索…");
+    }
+
+    /// Douyin's captcha, on its own page with this login.
+    fn search_verify(&self) {
+        let cookie = self.store.borrow().data.settings.douyin_cookie.clone();
+        if cookie.is_empty() {
+            return;
+        }
+        let q = self.ui.upgrade().map(|u| u.get_search_text().trim().to_string()).unwrap_or_default();
+        let kw: String = q.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+        let url = format!("https://www.douyin.com/search/{kw}?type=live");
+        java::open_verify("douyin", "抖音验证", &url, &cookie, DESKTOP_UA);
+    }
+
+    /// Back from the captcha page: keep what it set, then search again.
+    fn verified(&self, cookie: String) {
+        if cookie.contains("sessionid=") {
+            if let Some(s) = self.site_by_id("douyin") {
+                s.set_account(&cookie, 0);
+            }
+            self.set_setting(|s| s.douyin_cookie = cookie);
+        }
+        self.search();
     }
 
     fn show_search_count(&self) {
@@ -1158,6 +1189,11 @@ impl App {
         let f = &self.feeds[SEARCH];
         let Some(a) = f.anchors.borrow().get(i).cloned() else { return };
         let Some(site) = f.site.borrow().as_ref().map(|s| s.id().to_string()) else { return };
+        // Douyin gives a room only while the streamer is live.
+        if a.room_id.is_empty() {
+            self.toast("主播没在直播");
+            return;
+        }
         self.open_saved(&site, &a.room_id, &a.user_name, "", &a.avatar, "");
     }
 
@@ -1394,7 +1430,10 @@ impl App {
                             cover: d.cover.clone(),
                             watched_at: now_secs(),
                         });
+                        // A search result may have opened it by another id.
+                        ui.set_followed(app.store.borrow().is_following(site.id(), &d.room_id));
                         if let Some((_, cur)) = app.current.borrow_mut().as_mut() {
+                            cur.room_id = d.room_id.clone();
                             cur.user_name = d.user_name.clone();
                             cur.avatar = d.user_avatar.clone();
                             cur.title = d.title.clone();
@@ -2347,7 +2386,7 @@ impl App {
             "douyin" => s.douyin_cookie.clear(),
             _ => s.kuaishou_cookie.clear(),
         });
-        java::clear_web_cookies();
+        java::clear_web_cookies(id);
         self.set_setting(|s| {
             s.accounts.remove(id);
         });
@@ -2410,6 +2449,10 @@ impl App {
                     ui.set_menu(0);
                     ui.set_sheet(0);
                 }
+            }
+            Some("verified") => {
+                let cookie = e.get(2).cloned().unwrap_or_default();
+                self.verified(cookie);
             }
             Some("login") => {
                 let site = e.get(1).cloned().unwrap_or_default();
