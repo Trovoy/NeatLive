@@ -2320,18 +2320,37 @@ export component PhoneApp inherits Window {
                 width: parent.width;
                 height: root.video-h;
                 clip: true;
-                // Tap: show or hide the controls. Drag up or down: brightness
-                // on the left half, volume on the right.
+                // Tap: show or hide the controls. Double tap: fullscreen in or
+                // out. Drag up or down: brightness on the left half, volume on
+                // the right.
                 TouchArea {
                     property <int> mode; // 0 a tap so far, 1 brightness, 2 volume, 3 sideways
                     property <float> start-value;
+                    // The last tap that showed or hid the controls: when, and where.
+                    property <duration> last-tap: -1s;
+                    property <length> last-x;
+                    property <length> last-y;
                     enabled: !root.tiny;
                     pointer-event(e) => {
                         if e.kind == PointerEventKind.down {
                             self.mode = 0;
                         } else if e.kind == PointerEventKind.up {
                             if self.mode == 0 {
-                                if root.menu != 0 { root.menu = 0; } else { root.chrome-shown = !root.chrome-shown; }
+                                if root.menu != 0 {
+                                    root.menu = 0;
+                                    self.last-tap = -1s;
+                                } else if animation-tick() - self.last-tap < 300ms
+                                    && abs(self.pressed-x - self.last-x) < 48px && abs(self.pressed-y - self.last-y) < 48px {
+                                    // The first tap changed the controls: put them back.
+                                    root.chrome-shown = !root.chrome-shown;
+                                    self.last-tap = -1s;
+                                    root.set-fullscreen(!root.wide);
+                                } else {
+                                    root.chrome-shown = !root.chrome-shown;
+                                    self.last-tap = animation-tick();
+                                    self.last-x = self.pressed-x;
+                                    self.last-y = self.pressed-y;
+                                }
                             } else if self.mode < 3 {
                                 gesture-hide.running = true;
                             }
