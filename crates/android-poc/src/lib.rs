@@ -2143,6 +2143,7 @@ impl App {
                 ui.set_qr_status(format!("已扫码，请在{}里确认", ui.get_qr_app()).into());
             }
             "confirmed" => ui.set_qr_status("已确认，正在登录…".into()),
+            "log" => log::info!("{site} qr: {}", v["msg"].as_str().unwrap_or("")),
             "expired" => {
                 ui.set_qr_expired(true);
                 ui.set_qr_scanned(false);
@@ -2777,8 +2778,19 @@ const KUAISHOU_QR_JS: &str = r#"(function () {
         say({ t: 'scanned' });
         wait(g, j, '/rest/c/infra/ks/qr/acceptResult', function (a) {
           say({ t: 'confirmed' });
-          post('/pass/kuaishou/login/qr/callback', { qrToken: a.qrToken, sid: sid }).then(function () {
-            location.reload();
+          post('/pass/kuaishou/login/qr/callback', { qrToken: a.qrToken, sid: sid }).then(function (c) {
+            // Names only: the values are the login.
+            say({ t: 'log', msg: 'callback ' + c.result + ' ' + Object.keys(c).join(',') });
+            if (c.result !== 1) { say({ t: 'error', msg: c.error_msg || ('登录没有完成 ' + c.result) }); return; }
+            // The login lives on id.kuaishou.com; the live site gets its own
+            // cookies by trading the site's auth token.
+            var at = c[sid + '.at'] || c.authToken;
+            if (!at) { location.reload(); return; }
+            return fetch('/rest/infra/sts?' + new URLSearchParams({ authToken: at, sid: sid, followUrl: location.href }), { credentials: 'include' })
+              .then(function (r) {
+                say({ t: 'log', msg: 'sts ' + r.status + ' userId cookie ' + (document.cookie.indexOf('userId=') >= 0) });
+                location.reload();
+              });
           }).catch(function (e) { say({ t: 'error', msg: String(e.message || e) }); });
         });
       });
@@ -2790,6 +2802,7 @@ const KUAISHOU_QR_JS: &str = r#"(function () {
     if (qr.expireTime && Date.now() > qr.expireTime) { say({ t: 'expired' }); return; }
     post(path, { qrLoginToken: qr.qrLoginToken, qrLoginSignature: qr.qrLoginSignature, sid: sid }).then(function (j) {
       if (g !== gen) return;
+      if (j.result !== 1 && j.result !== 0) say({ t: 'log', msg: path.split('/').pop() + ' ' + j.result });
       if (j.result === 1) { then(j); return; }
       if (j.result === 707 || /过期|失效/.test(j.error_msg || '')) { say({ t: 'expired' }); return; }
       setTimeout(function () { wait(g, qr, path, then); }, 1000);
