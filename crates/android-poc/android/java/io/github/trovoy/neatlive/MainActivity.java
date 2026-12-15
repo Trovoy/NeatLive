@@ -214,6 +214,14 @@ public class MainActivity extends NativeActivity {
         events.add(in ? "pip\t1" : "pip\t0");
     }
 
+    // Some ways back from the small window skip the call above; the window
+    // changing size, or coming back into focus, says it just as well.
+    @Override
+    public void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        events.add(isInPictureInPictureMode() ? "pip\t1" : "pip\t0");
+    }
+
     // ------------------------------------------------ brightness and volume
 
     /** This window's brightness 0..1; the system setting when it has none. */
@@ -269,6 +277,7 @@ public class MainActivity extends NativeActivity {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && !isInPictureInPictureMode()) events.add("pip\t0");
         // Back from another app or a dialog: hide the bars again.
         if (hasFocus && immersive) applyImmersive();
     }
