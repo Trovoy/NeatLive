@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/live-core", "crates/app", "crates/mpv-player", "crates/android-poc", "crates/shared"]
 
 [workspace.package]
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
 license = "GPL-3.0-or-later"
 
