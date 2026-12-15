@@ -784,15 +784,19 @@ component PhoneSlider inherits Rectangle {
     in property <float> maximum: 100;
     in property <float> step: 1;
     in-out property <float> value;
+    // While a finger is on it: the panel around it holds still.
+    in-out property <bool> held;
+    // Once the finger lifts, if the value moved: saving it is for then.
     callback changed(float);
     height: 62px;
+    // The thumb under the finger while dragging; the value moves in steps.
+    property <float> drag-f;
+    property <float> pressed-value;
     function set-at(x: length, w: length) {
         if w <= 0px { return; }
-        let v = round((root.minimum + max(0, min(1, x / w)) * (root.maximum - root.minimum)) / root.step) * root.step;
-        if v != root.value {
-            root.value = v;
-            root.changed(v);
-        }
+        root.drag-f = max(0, min(1, x / w));
+        let v = round((root.minimum + root.drag-f * (root.maximum - root.minimum)) / root.step) * root.step;
+        if v != root.value { root.value = v; }
     }
     VerticalLayout {
         padding-left: 12px;
@@ -808,7 +812,7 @@ component PhoneSlider inherits Rectangle {
         }
         track := Rectangle {
             height: 20px;
-            property <float> f: (root.value - root.minimum) / (root.maximum - root.minimum);
+            property <float> f: ta.pressed ? root.drag-f : (root.value - root.minimum) / (root.maximum - root.minimum);
             Rectangle { y: 8px; height: 4px; border-radius: 2px; background: #3A3B42; }
             Rectangle { x: 0; y: 8px; width: parent.width * parent.f; height: 4px; border-radius: 2px; background: Theme.accent; }
             Rectangle {
@@ -821,8 +825,17 @@ component PhoneSlider inherits Rectangle {
                 drop-shadow-offset-y: 1px;
                 drop-shadow-color: #00000066;
             }
-            TouchArea {
-                pointer-event(e) => { if e.kind == PointerEventKind.down { root.set-at(self.mouse-x, self.width); } }
+            ta := TouchArea {
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down {
+                        root.held = true;
+                        root.pressed-value = root.value;
+                        root.set-at(self.mouse-x, self.width);
+                    } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                        root.held = false;
+                        if root.value != root.pressed-value { root.changed(root.value); }
+                    }
+                }
                 moved => { if self.pressed { root.set-at(self.mouse-x, self.width); } }
             }
         }
@@ -1142,6 +1155,8 @@ export component PhoneApp inherits Window {
     property <length> bottom-inset: root.safe-area-insets.bottom;
     // Landscape player bars: their rows, clear of the camera cutout and the
     // gesture bar.
+    // A 弹幕设置 slider is being dragged.
+    property <bool> slider-held;
     property <length> side-pad: max(20px, root.safe-area-insets.left, root.safe-area-insets.right);
     property <length> bar-top: max(6px, root.top-inset);
     property <length> bar-bottom: max(4px, root.bottom-inset);
@@ -2922,6 +2937,7 @@ export component PhoneApp inherits Window {
                 // Scrolls when it is taller than the room it has (landscape).
                 Flickable {
                     content-height: sheet-col.preferred-height;
+                    interactive: !root.slider-held;
                     sheet-col := VerticalLayout {
                         width: parent.width;
                         padding: 8px;
@@ -3011,6 +3027,7 @@ export component PhoneApp inherits Window {
                         if root.sheet-shown == 5: VerticalLayout {
                             PhoneSlider {
                                 label: "字号";
+                                held <=> root.slider-held;
                                 minimum: 12;
                                 maximum: 28;
                                 value <=> root.dm-font;
@@ -3019,6 +3036,7 @@ export component PhoneApp inherits Window {
                             }
                             PhoneSlider {
                                 label: "不透明度";
+                                held <=> root.slider-held;
                                 minimum: 20;
                                 maximum: 100;
                                 step: 5;
@@ -3028,6 +3046,7 @@ export component PhoneApp inherits Window {
                             }
                             PhoneSlider {
                                 label: "速度";
+                                held <=> root.slider-held;
                                 minimum: 50;
                                 maximum: 200;
                                 step: 25;
