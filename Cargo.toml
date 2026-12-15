@@ -32,3 +32,6 @@ opt-level = 2
 i-slint-renderer-skia = { path = "vendor/i-slint-renderer-skia" }
 # Uses the Linux bindings on Android (see vendor/rquickjs-sys/build.rs).
 rquickjs-sys = { path = "vendor/rquickjs-sys" }
+# Touch moves resampled to each frame (see vendor/i-slint-backend-android-activity,
+# Resampler): drags stay even when the display is faster than touch.
+i-slint-backend-android-activity = { path = "vendor/i-slint-backend-android-activity" }

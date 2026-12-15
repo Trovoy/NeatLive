@@ -58,9 +58,7 @@ public class MainActivity extends NativeActivity {
     }
 
     // Without asking, the system runs the app at 60Hz even on a 120/165Hz
-    // screen: ask for the fastest mode up to 120Hz at the current resolution.
-    // Not faster: a drag draws a frame per touch event, about 120 a second,
-    // and on a 165Hz screen those land unevenly, so drags judder.
+    // screen: ask for the fastest mode at the current resolution.
     private float refresh;
 
     // The drawing surface asks for that rate as well. ColorOS goes by its own
@@ -84,7 +82,8 @@ public class MainActivity extends NativeActivity {
         android.view.Display.Mode best = null;
         for (android.view.Display.Mode m : d.getSupportedModes()) {
             if (m.getPhysicalWidth() == cur.getPhysicalWidth() && m.getPhysicalHeight() == cur.getPhysicalHeight()
-                    && m.getRefreshRate() < 121f && (best == null || m.getRefreshRate() > best.getRefreshRate())) best = m;
+                    // Up to 165Hz: faster modes (185Hz on some phones) are for games.
+                    && m.getRefreshRate() < 166f && (best == null || m.getRefreshRate() > best.getRefreshRate())) best = m;
         }
         if (best == null) best = cur;
         refresh = best.getRefreshRate();
