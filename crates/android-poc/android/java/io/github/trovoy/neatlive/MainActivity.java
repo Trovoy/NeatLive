@@ -20,6 +20,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
@@ -58,10 +59,31 @@ import javax.crypto.spec.GCMParameterSpec;
 public class MainActivity extends NativeActivity {
     private static final ConcurrentLinkedQueue<String> events = new ConcurrentLinkedQueue<>();
     private final Handler main = new Handler(Looper.getMainLooper());
+    // For LauncherActivity underneath: whether the app was closed with Back
+    // (then it goes too), and the way to close the small window when the app
+    // is swiped away from recent apps.
+    static boolean closedByBack;
+    private static MainActivity current;
+
+    static void closeSmallWindow() {
+        MainActivity a = current;
+        if (a != null && a.isInPictureInPictureMode()) {
+            a.finishAndRemoveTask();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        // Closing (Back on the home page): the entry underneath goes too.
+        if (isFinishing()) closedByBack = true;
+        super.onPause();
+    }
 
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        closedByBack = false;
+        current = this;
         fastestRefresh();
     }
 
@@ -201,6 +223,7 @@ public class MainActivity extends NativeActivity {
 
     @Override
     protected void onDestroy() {
+        if (current == this) current = null;
         if (pipReceiver != null) {
             unregisterReceiver(pipReceiver);
             pipReceiver = null;
@@ -212,6 +235,32 @@ public class MainActivity extends NativeActivity {
     public void onPictureInPictureModeChanged(boolean in, Configuration config) {
         super.onPictureInPictureModeChanged(in, config);
         events.add(in ? "pip\t1" : "pip\t0");
+        if (!in && stopped) closeDismissed();
+    }
+
+    // The small window closed by the user: the video has stopped, and the
+    // player is done. It goes with its own task, so recent apps keep the one
+    // entry underneath (LauncherActivity), which opens the app again.
+    private boolean stopped;
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        stopped = false;
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        stopped = true;
+        // The screen going off stops the small window as well; that is not closing it.
+        if (isInPictureInPictureMode() && getSystemService(PowerManager.class).isInteractive()) {
+            closeDismissed();
+        }
+    }
+
+    private void closeDismissed() {
+        if (!isFinishing()) finishAndRemoveTask();
     }
 
     // Some ways back from the small window skip the call above; the window

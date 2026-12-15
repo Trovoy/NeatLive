@@ -2,12 +2,14 @@
 //! call attaches the current thread to the VM; a Java exception is logged
 //! and cleared, and the call returns its "nothing" value.
 
-use std::sync::OnceLock;
+use std::sync::Mutex;
 
 use jni::objects::{GlobalRef, JObject, JValue};
 use jni::{JNIEnv, JavaVM};
 
-static ACTIVITY: OnceLock<(JavaVM, GlobalRef)> = OnceLock::new();
+// The activity of this run. Closed with Back and opened again, the app runs
+// anew in the same process, with a new activity: calls go to that one.
+static ACTIVITY: Mutex<Option<(JavaVM, GlobalRef)>> = Mutex::new(None);
 
 pub fn init(app: &slint::android::AndroidApp) {
     let r: jni::errors::Result<()> = (|| {
@@ -17,7 +19,7 @@ pub fn init(app: &slint::android::AndroidApp) {
             let local = unsafe { JObject::from_raw(app.activity_as_ptr() as jni::sys::jobject) };
             env.new_global_ref(local)?
         };
-        let _ = ACTIVITY.set((vm, activity));
+        *ACTIVITY.lock().unwrap_or_else(|e| e.into_inner()) = Some((vm, activity));
         Ok(())
     })();
     if let Err(e) = r {
@@ -41,7 +43,11 @@ pub fn init(app: &slint::android::AndroidApp) {
 }
 
 fn call<R>(what: &str, f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<R>) -> Option<R> {
-    let (vm, activity) = ACTIVITY.get()?;
+    let (vm, activity) = {
+        let a = ACTIVITY.lock().unwrap_or_else(|e| e.into_inner());
+        let (vm, activity) = a.as_ref()?;
+        (unsafe { JavaVM::from_raw(vm.get_java_vm_pointer()).ok()? }, activity.clone())
+    };
     let mut env = vm.attach_current_thread_permanently().ok()?;
     match f(&mut env, activity.as_obj()) {
         Ok(v) => Some(v),
