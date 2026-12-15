@@ -3,10 +3,17 @@ package io.github.trovoy.neatlive;
 import android.app.Activity;
 import android.app.Dialog;
 import android.app.NativeActivity;
+import android.app.PendingIntent;
 import android.app.PictureInPictureParams;
+import android.app.RemoteAction;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.Rect;
+import android.graphics.drawable.Icon;
 import android.graphics.drawable.GradientDrawable;
 import android.media.AudioManager;
 import android.os.Build;
@@ -34,6 +41,7 @@ import android.widget.TextView;
 
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
+import java.util.Collections;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
 import javax.crypto.Cipher;
@@ -102,21 +110,79 @@ public class MainActivity extends NativeActivity {
 
     // ------------------------------------------------ picture in picture
 
+    // The window takes the video's shape, grows out of where the video is
+    // on screen, and carries a play / pause button. All on the main thread.
+    private static final String PIP_ACTION = "io.github.trovoy.neatlive.PIP_PLAY";
+    private int pipW = 16, pipH = 9;
+    private final Rect pipFrom = new Rect();
+    private boolean pipPaused;
+    private BroadcastReceiver pipReceiver;
+
     /** Whether leaving the app now should shrink the video into a window. */
     public void setPipWanted(boolean on) {
-        pipWanted = on;
-        if (Build.VERSION.SDK_INT >= 31) {
-            main.post(() -> {
-                try {
-                    setPictureInPictureParams(new PictureInPictureParams.Builder()
-                            .setAspectRatio(new Rational(16, 9))
-                            .setAutoEnterEnabled(on)
-                            .setSeamlessResizeEnabled(false)
-                            .build());
-                } catch (RuntimeException e) {
-                    events.add("log\tpip params: " + e);
+        main.post(() -> {
+            pipWanted = on;
+            applyPip();
+        });
+    }
+
+    /** The video's size, and where it is in the window (pixels). */
+    public void setPipVideo(int w, int h, int left, int top, int right, int bottom) {
+        main.post(() -> {
+            if (w > 0 && h > 0) {
+                pipW = w;
+                pipH = h;
+            }
+            pipFrom.set(left, top, right, bottom);
+            applyPip();
+        });
+    }
+
+    public void setPipPaused(boolean paused) {
+        main.post(() -> {
+            pipPaused = paused;
+            applyPip();
+        });
+    }
+
+    private PictureInPictureParams pipParams() {
+        // Android takes ratios between 1:2.39 and 2.39:1 only.
+        float r = Math.max(1 / 2.39f, Math.min(2.39f, pipW / (float) pipH));
+        PictureInPictureParams.Builder b = new PictureInPictureParams.Builder()
+                .setAspectRatio(new Rational(Math.round(r * 1000), 1000));
+        if (!pipFrom.isEmpty()) {
+            b.setSourceRectHint(new Rect(pipFrom));
+        }
+        if (pipReceiver == null) {
+            pipReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context c, Intent i) {
+                    events.add("pip-play");
                 }
-            });
+            };
+            IntentFilter filter = new IntentFilter(PIP_ACTION);
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(pipReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(pipReceiver, filter);
+            }
+        }
+        PendingIntent pi = PendingIntent.getBroadcast(this, 0,
+                new Intent(PIP_ACTION).setPackage(getPackageName()), PendingIntent.FLAG_IMMUTABLE);
+        String label = pipPaused ? "播放" : "暂停";
+        Icon icon = Icon.createWithResource(this, pipPaused ? android.R.drawable.ic_media_play : android.R.drawable.ic_media_pause);
+        b.setActions(Collections.singletonList(new RemoteAction(icon, label, label, pi)));
+        if (Build.VERSION.SDK_INT >= 31) {
+            b.setAutoEnterEnabled(pipWanted).setSeamlessResizeEnabled(false);
+        }
+        return b.build();
+    }
+
+    private void applyPip() {
+        try {
+            setPictureInPictureParams(pipParams());
+        } catch (RuntimeException e) {
+            events.add("log\tpip params: " + e);
         }
     }
 
@@ -126,12 +192,20 @@ public class MainActivity extends NativeActivity {
         // Android 12+ enters by itself (setAutoEnterEnabled).
         if (pipWanted && Build.VERSION.SDK_INT < 31) {
             try {
-                enterPictureInPictureMode(new PictureInPictureParams.Builder()
-                        .setAspectRatio(new Rational(16, 9)).build());
+                enterPictureInPictureMode(pipParams());
             } catch (RuntimeException e) {
                 events.add("log\tpip: " + e);
             }
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (pipReceiver != null) {
+            unregisterReceiver(pipReceiver);
+            pipReceiver = null;
+        }
+        super.onDestroy();
     }
 
     @Override

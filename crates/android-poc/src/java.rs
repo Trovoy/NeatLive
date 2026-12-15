@@ -104,6 +104,17 @@ pub fn set_pip_wanted(on: bool) {
     void_call("setPipWanted", "(Z)V", &[JValue::Bool(on.into())]);
 }
 
+/// The video's size (0 for unchanged) and where it is in the window, for the
+/// picture-in-picture window's shape and the way it grows out of the page.
+pub fn set_pip_video(size: (i32, i32), rect: (i32, i32, i32, i32)) {
+    let args = [size.0, size.1, rect.0, rect.1, rect.2, rect.3].map(JValue::Int);
+    void_call("setPipVideo", "(IIIIII)V", &args);
+}
+
+pub fn set_pip_paused(paused: bool) {
+    void_call("setPipPaused", "(Z)V", &[JValue::Bool(paused.into())]);
+}
+
 fn get_float(method: &str) -> Option<f32> {
     call(method, |env, a| env.call_method(a, method, "()F", &[])?.f())
 }

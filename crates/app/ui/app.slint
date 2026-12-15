@@ -86,6 +86,7 @@ component LiveRow inherits Rectangle {
         LiveBars {
             phase: root.item.user-name.character-count * 0.37;
             opacity: root.collapsed ? 0 : 1;
+            visible: self.opacity > 0.01;
             animate opacity { duration: 180ms; easing: ease-out; }
         }
     }
@@ -305,6 +306,7 @@ component Sidebar inherits Rectangle {
                         property <int> n: min(3, root.live.length);
                         width: self.n == 0 ? 0 : 18px + (self.n - 1) * 12px;
                         opacity: Prefs.live-list-folded ? 1 : 0;
+                        visible: self.opacity > 0.01;
                         animate opacity { duration: 180ms; }
                         for f[i] in root.live: Rectangle {
                             visible: i < 3;

@@ -34,6 +34,9 @@ component Tile inherits Rectangle {
             height: 44px;
             background: @linear-gradient(180deg, #000000B0 0%, #00000000 100%);
             opacity: parent.show ? 1 : 0;
+            // Hidden outright once faded: at opacity 0 it would still be drawn,
+            // into a layer of its own, for every frame of every video.
+            visible: self.opacity > 0.01;
             animate opacity { duration: 160ms; }
             HorizontalLayout {
                 padding-left: 12px;

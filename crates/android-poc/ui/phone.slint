@@ -1129,9 +1129,10 @@ export component PhoneApp inherits Window {
     out property <int> now-ms: floor(animation-tick() / 1ms);
     // Where mpv draws, in window coordinates.
     out property <length> video-x: 0px;
-    out property <length> video-y: root.page != 1 || root.wide ? 0px : root.top-inset;
+    // In the picture-in-picture window the video is all there is, whatever its shape.
+    out property <length> video-y: root.page != 1 || root.wide || root.pip ? 0px : root.top-inset;
     out property <length> video-w: root.page == 1 ? root.width : 0px;
-    out property <length> video-h: root.page != 1 ? 0px : root.wide ? root.height : root.width * 9 / 16;
+    out property <length> video-h: root.page != 1 ? 0px : root.wide || root.pip ? root.height : root.width * 9 / 16;
     out property <length> dm-size: root.dm-font * (root.wide ? 1.1px : 0.85px);
     out property <int> lanes: max(1, floor((root.video-h * [0.25, 0.5, 0.75, 1.0][root.dm-area] - 8px) / (root.dm-size * 1.45)));
     property <length> top-inset: root.safe-area-insets.top;
@@ -2282,19 +2283,19 @@ export component PhoneApp inherits Window {
             // Black behind the status bar and the video in portrait.
             Rectangle {
                 y: 0;
-                height: root.wide ? parent.height : root.top-inset + parent.width * 9 / 16;
+                height: root.wide || root.pip ? parent.height : root.top-inset + parent.width * 9 / 16;
                 background: root.playing && !root.closing ? transparent : Theme.player-bg;
             }
-            if !root.wide: Rectangle {
+            if !root.wide && !root.pip: Rectangle {
                 y: root.top-inset + parent.width * 9 / 16;
                 height: parent.height - self.y;
                 background: Theme.bg;
             }
             video := Rectangle {
                 x: 0;
-                y: root.wide ? 0px : root.top-inset;
+                y: root.video-y;
                 width: parent.width;
-                height: root.wide ? parent.height : parent.width * 9 / 16;
+                height: root.video-h;
                 clip: true;
                 // Tap: show or hide the controls. Drag up or down: brightness
                 // on the left half, volume on the right.
@@ -2393,7 +2394,7 @@ export component PhoneApp inherits Window {
                 // Portrait overlay: back on top, controls along the bottom.
                 Rectangle {
                     opacity: root.chrome-shown ? 1 : 0;
-                    visible: !root.wide && self.opacity > 0.01;
+                    visible: !root.wide && !root.pip && self.opacity > 0.01;
                     animate opacity { duration: 180ms; easing: ease-out; }
                     Rectangle {
                         y: 0;
@@ -2434,7 +2435,7 @@ export component PhoneApp inherits Window {
             }
 
             // Portrait: room info, tabs, chat.
-            if !root.wide: Rectangle {
+            if !root.wide && !root.pip: Rectangle {
                 y: root.video-y + root.video-h;
                 height: parent.height - self.y;
                 // Drawn once and kept: the video's frames don't redraw it.

@@ -189,6 +189,8 @@ struct App {
     // draw, and when the sleep timer stops playback.
     fit: Cell<mpv_player::Fit>,
     capture_wanted: Cell<bool>,
+    // The video's rectangle last told to the picture-in-picture window.
+    pip_rect: Cell<(i32, i32, i32, i32)>,
     sleep_at: Cell<Option<std::time::Instant>>,
     sleep_timer: slint::Timer,
 }
@@ -289,6 +291,7 @@ fn android_main(android: slint::android::AndroidApp) {
         sync_waiting: RefCell::default(),
         fit: Cell::default(),
         capture_wanted: Cell::new(false),
+        pip_rect: Cell::new((0, 0, 0, 0)),
         sleep_at: Cell::new(None),
         sleep_timer: slint::Timer::default(),
         sites,
@@ -1455,6 +1458,7 @@ impl App {
         ui.set_line_count(0);
         ui.set_playing(false);
         ui.set_paused(false);
+        java::set_pip_paused(false);
         ui.set_chat_frozen(false);
         ui.set_room_tab(0);
         ui.set_menu(0);
@@ -2566,6 +2570,7 @@ impl App {
             Some("qrimg") => self.qr_page_picture(&e[1], e.get(2).cloned().unwrap_or_default()),
             Some("qrpage") => self.qr_page_news(&e[1], e.get(2).map_or("", String::as_str)),
             Some("log") => log::info!("java: {}", e[1..].join(" ")),
+            Some("pip-play") => self.toggle_pause(),
             _ => {}
         }
     }
@@ -2580,6 +2585,7 @@ impl App {
         };
         ui.set_line(i as i32);
         ui.set_paused(false);
+        java::set_pip_paused(false);
         if !ui.get_playing() {
             ui.set_status("正在缓冲…".into());
         }
@@ -2603,6 +2609,7 @@ impl App {
         let Some(ui) = self.ui.upgrade() else { return };
         let paused = !ui.get_paused();
         ui.set_paused(paused);
+        java::set_pip_paused(paused);
         if let Some(p) = self.player.borrow().as_ref() {
             let _ = p.set_pause(paused);
         }
@@ -3129,6 +3136,11 @@ fn install_renderer(ui: &PhoneApp, app: Rc<App>) {
                 let y = (ui.get_video_y() * sf).round() as i32;
                 let w = (ui.get_video_w() * sf).round() as i32;
                 let h = (ui.get_video_h() * sf).round() as i32;
+                // In the window already: the hint is for going in.
+                if !ui.get_pip() && w > 0 && h > 0 && app.pip_rect.get() != (x, y, x + w, y + h) {
+                    app.pip_rect.set((x, y, x + w, y + h));
+                    java::set_pip_video((0, 0), (x, y, x + w, y + h));
+                }
                 if let Some(p) = app.player.borrow().as_ref() {
                     if w > 0 && h > 0 {
                         if let Err(e) = p.render_into(x, y, w, h, size.height as i32) {
@@ -3183,6 +3195,7 @@ impl App {
                 Event::VideoSize { width, height } => {
                     let hw = self.player.borrow().as_ref().and_then(|p| p.get_string(c"hwdec-current")).unwrap_or_default();
                     log::info!("video {width}x{height} hwdec-current={hw}");
+                    java::set_pip_video((width as i32, height as i32), self.pip_rect.get());
                 }
                 Event::Error(s) => {
                     log::error!("player: {s}");
