@@ -76,6 +76,7 @@ public class MainActivity extends NativeActivity {
     protected void onPause() {
         // Closing (Back on the home page): the entry underneath goes too.
         if (isFinishing()) closedByBack = true;
+        else enterPip();
         super.onPause();
     }
 
@@ -208,16 +209,24 @@ public class MainActivity extends NativeActivity {
         }
     }
 
+    // Android 12+ enters by itself (setAutoEnterEnabled) when the user goes
+    // home, but not on every way out: from the recent apps list, a tap on its
+    // empty space leads home without it. So the app asks as well, whenever
+    // the user leaves and whenever it is paused.
     @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        // Android 12+ enters by itself (setAutoEnterEnabled).
-        if (pipWanted && Build.VERSION.SDK_INT < 31) {
-            try {
-                enterPictureInPictureMode(pipParams());
-            } catch (RuntimeException e) {
-                events.add("log\tpip: " + e);
-            }
+        enterPip();
+    }
+
+    private void enterPip() {
+        if (!pipWanted || isInPictureInPictureMode() || isFinishing()) return;
+        // Not when the screen is going off: that is not leaving.
+        if (!getSystemService(PowerManager.class).isInteractive()) return;
+        try {
+            enterPictureInPictureMode(pipParams());
+        } catch (RuntimeException e) {
+            events.add("log\tpip: " + e);
         }
     }
 
