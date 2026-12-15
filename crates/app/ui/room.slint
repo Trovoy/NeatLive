@@ -320,6 +320,8 @@ export component RoomPage inherits Rectangle {
             height: 40px * (1 - root.fs);
             clip: true;
             background: Theme.side;
+            // Drawn once and kept: the video's frames don't redraw it.
+            cache-rendering-hint: true;
             DragArea { }
             HorizontalLayout {
                 y: -40px * root.fs;
@@ -436,17 +438,19 @@ export component RoomPage inherits Rectangle {
                     } }
                     // Danmaku layer. It exists only while danmaku is on: its moving
                     // text redraws the window on every frame the screen shows.
+                    // The opacity goes into each line's colours: an opacity of its own
+                    // would draw every line through a separate layer, every frame.
                     if root.danmaku-on: Rectangle {
+                        property <float> alpha: root.dm-opacity / 100;
                         for d in root.danmaku: Text {
                             visible: d.lane < root.dm-max-lanes;
                             x: parent.width - (root.now-ms - d.start) * root.dm-speed * 1px;
                             y: 12px + d.lane * root.dm-line-h;
                             text: d.text;
-                            color: d.color;
+                            color: d.color.with-alpha(parent.alpha);
                             font-size: root.dm-font;
                             font-weight: 600;
-                            opacity: root.dm-opacity / 100;
-                            stroke: #000000B3;
+                            stroke: Colors.black.with-alpha(0.7 * parent.alpha);
                             stroke-width: Prefs.dm-stroke ? 1.2px : 0px;
                             stroke-style: outside;
                             wrap: no-wrap;
@@ -487,6 +491,8 @@ export component RoomPage inherits Rectangle {
                     drop-shadow-blur: self.roomy ? 28px : 0px;
                     drop-shadow-offset-y: 10px;
                     drop-shadow-color: #00000055;
+                    // Drawn once and kept: the video's frames don't redraw it.
+                    cache-rendering-hint: true;
                     opacity: root.chrome-shown ? 1 : 0;
                     visible: self.opacity > 0.01;
                     animate opacity { duration: 220ms; easing: ease-out; }
@@ -557,6 +563,8 @@ export component RoomPage inherits Rectangle {
                     drop-shadow-blur: self.roomy ? 28px : 0px;
                     drop-shadow-offset-y: 10px;
                     drop-shadow-color: #00000055;
+                    // Drawn once and kept: the video's frames don't redraw it.
+                    cache-rendering-hint: true;
                     opacity: root.chrome-shown ? 1 : 0;
                     visible: self.opacity > 0.01;
                     animate opacity { duration: 220ms; easing: ease-out; }
@@ -791,6 +799,7 @@ export component RoomPage inherits Rectangle {
                     // Who is live: avatar, title, name · site · area · viewers, follow.
                     Rectangle {
                         height: 76px;
+                        cache-rendering-hint: true;
                         Rectangle { x: 17px; y: parent.height - 1px; width: parent.width - 34px; height: 1px; background: Theme.border; }
                         HorizontalLayout {
                             padding-left: 17px;
@@ -1055,60 +1064,67 @@ export component RoomPage inherits Rectangle {
                                 border-color: Theme.accent.transparentize(0.62);
                                 // A new message opens from nothing to its full height, so the
                                 // lines above glide up instead of jumping a whole line, while
-                                // the message rises in from the bottom and fades in.
-                                property <float> grow: 0;
+                                // the message rises in from the bottom. At peak times lines
+                                // just appear: gliding nonstop would redraw the window on
+                                // every frame the screen shows.
+                                property <float> grow: root.chat-busy ? 1 : 0;
                                 init => { self.grow = 1; }
-                                animate grow { duration: 260ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+                                animate grow { duration: root.chat-busy ? 0ms : 260ms; easing: cubic-bezier(0.2, 0, 0, 1); }
                                 height: msg-row.preferred-height * self.grow;
                                 clip: true;
-                                opacity: self.grow;
-                                msg-row := VerticalLayout {
-                                    y: parent.height - self.preferred-height;
-                                    height: self.preferred-height;
-                                    padding-left: m.super-chat ? 12px : 0px;
-                                    padding-right: m.super-chat ? 12px : 0px;
-                                    padding-top: m.super-chat ? 8px : 4px;
-                                    padding-bottom: m.super-chat ? 10px : 4px;
-                                    spacing: 3px;
-                                    if m.super-chat: HorizontalLayout {
-                                        Text { text: "醒目留言"; font-size: 12px; font-weight: Theme.w-strong; color: Theme.accent; horizontal-stretch: 1; }
-                                        Text { text: m.price; font-size: 12px; color: Theme.accent; }
+                                // Each line is drawn once and kept: gliding up then only
+                                // moves a picture, it doesn't lay the text out again.
+                                Rectangle {
+                                    y: parent.height - msg-row.preferred-height;
+                                    height: msg-row.preferred-height;
+                                    cache-rendering-hint: true;
+                                    msg-row := VerticalLayout {
+                                        height: self.preferred-height;
+                                        padding-left: m.super-chat ? 12px : 0px;
+                                        padding-right: m.super-chat ? 12px : 0px;
+                                        padding-top: m.super-chat ? 8px : 4px;
+                                        padding-bottom: m.super-chat ? 10px : 4px;
+                                        spacing: 3px;
+                                        if m.super-chat: HorizontalLayout {
+                                            Text { text: "醒目留言"; font-size: 12px; font-weight: Theme.w-strong; color: Theme.accent; horizontal-stretch: 1; }
+                                            Text { text: m.price; font-size: 12px; color: Theme.accent; }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 9px;
+                                            // Someone you follow.
+                                            if m.star: Text { text: "★"; font-size: 13px; color: Theme.accent; vertical-alignment: top; }
+                                            Text {
+                                                text: m.user;
+                                                font-size: 13px;
+                                                // Light theme uses deeper versions of the same hues.
+                                                color: [#93BDEE, #D8A1BF, #94CDBC, #D8B177, #ACACF3, #9EB8CE][m.hue]
+                                                    .mix([#2F6DB5, #A8467A, #2E8B73, #9A6A18, #5656C8, #4C6F8C][m.hue], Theme.mix);
+                                                wrap: no-wrap;
+                                                overflow: elide;
+                                                max-width: 120px;
+                                                vertical-alignment: top;
+                                            }
+                                            Text {
+                                                text: m.text;
+                                                font-size: 14px;
+                                                color: m.color;
+                                                wrap: word-wrap;
+                                                horizontal-stretch: 1;
+                                            }
+                                            // ×38: how many times it was sent. Repeats only add to this
+                                            // count at the end of the line; nothing else on it moves.
+                                            if m.count > 1: Text {
+                                                // The first sender, and how many others said the same.
+                                                text: "等 " + m.count + " 人";
+                                                font-size: 14px;
+                                                color: Theme.dim;
+                                                vertical-alignment: top;
+                                                opacity: 0;
+                                                init => { self.opacity = 1; }
+                                                animate opacity { duration: 200ms; easing: ease-out; }
+                                            }
+                                        }
                                     }
-                                HorizontalLayout {
-                                    spacing: 9px;
-                                    // Someone you follow.
-                                    if m.star: Text { text: "★"; font-size: 13px; color: Theme.accent; vertical-alignment: top; }
-                                    Text {
-                                        text: m.user;
-                                        font-size: 13px;
-                                        // Light theme uses deeper versions of the same hues.
-                                        color: [#93BDEE, #D8A1BF, #94CDBC, #D8B177, #ACACF3, #9EB8CE][m.hue]
-                                            .mix([#2F6DB5, #A8467A, #2E8B73, #9A6A18, #5656C8, #4C6F8C][m.hue], Theme.mix);
-                                        wrap: no-wrap;
-                                        overflow: elide;
-                                        max-width: 120px;
-                                        vertical-alignment: top;
-                                    }
-                                    Text {
-                                        text: m.text;
-                                        font-size: 14px;
-                                        color: m.color;
-                                        wrap: word-wrap;
-                                        horizontal-stretch: 1;
-                                    }
-                                    // ×38: how many times it was sent. Repeats only add to this
-                                    // count at the end of the line; nothing else on it moves.
-                                    if m.count > 1: Text {
-                                        // The first sender, and how many others said the same.
-                                        text: "等 " + m.count + " 人";
-                                        font-size: 14px;
-                                        color: Theme.dim;
-                                        vertical-alignment: top;
-                                        opacity: 0;
-                                        init => { self.opacity = 1; }
-                                        animate opacity { duration: 200ms; easing: ease-out; }
-                                    }
-                                }
                                 }
                             }
                         }

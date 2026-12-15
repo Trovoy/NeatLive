@@ -224,8 +224,16 @@ class SlintInputView extends View {
 
     @Override
     public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
-        outAttrs.inputType = mInputType;
+        // NeatLive: bit 30 marks a search field. One-line fields get an
+        // action key (search, or done) in place of the new-line key.
+        boolean search = (mInputType & 0x40000000) != 0;
+        int type = mInputType & ~0x40000000;
+        outAttrs.inputType = type;
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI;
+        if ((type & EditorInfo.TYPE_MASK_CLASS) == EditorInfo.TYPE_CLASS_TEXT
+                && (type & EditorInfo.TYPE_TEXT_FLAG_MULTI_LINE) == 0) {
+            outAttrs.imeOptions |= search ? EditorInfo.IME_ACTION_SEARCH : EditorInfo.IME_ACTION_DONE;
+        }
         outAttrs.initialSelStart = mCursorPosition;
         outAttrs.initialSelEnd = mAnchorPosition;
         return new BaseInputConnection(this, true) {

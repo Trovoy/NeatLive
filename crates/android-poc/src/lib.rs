@@ -381,10 +381,23 @@ fn android_main(android: slint::android::AndroidApp) {
     ui.on_search_more(move || a.load_more(SEARCH));
     let a = app.clone();
     ui.on_search_verify_open(move || a.search_verify());
+    ui.on_open_link(|i| {
+        java::open_url(match i {
+            0 => "https://github.com/Trovoy/NeatLive",
+            _ => "https://github.com/Trovoy/NeatLive/blob/main/THIRD_PARTY_NOTICES.md",
+        })
+    });
+    let a = app.clone();
+    ui.on_search_login_open(move || {
+        a.qr_return.set(2);
+        a.qr_open("douyin");
+    });
     let a = app.clone();
     ui.on_open_search_room(move |i| a.open_card(SEARCH, i as usize));
     let a = app.clone();
     ui.on_open_search_anchor(move |i| a.open_search_anchor(i as usize));
+    let a = app.clone();
+    ui.on_follow_search_anchor(move |i| a.follow_search_anchor(i as usize));
     let a = app.clone();
     ui.on_leave_room(move || a.leave_room());
     let a = app.clone();
@@ -608,6 +621,11 @@ impl App {
                                 ui.set_search_verify(true);
                             }
                         }
+                        if page == 1 && k == SEARCH && e.is::<live_core::sites::douyin::NeedsLogin>() {
+                            if let Some(ui) = app.ui.upgrade() {
+                                ui.set_search_login(true);
+                            }
+                        }
                         if page == 1 {
                             // A site's own reason (in Chinese: login needed, a
                             // captcha) says more than the generic line.
@@ -686,7 +704,8 @@ impl App {
 
     fn add_anchors(&self, list: Vec<LiveAnchorItem>, gen: u64) {
         let f = &self.feeds[SEARCH];
-        let site = f.site.borrow().as_ref().map(|s| short_name(s.id())).unwrap_or_default();
+        let site_id = f.site.borrow().as_ref().map(|s| s.id().to_string()).unwrap_or_default();
+        let site = short_name(&site_id);
         let mut have = f.anchors.borrow_mut();
         for a in list {
             if have.iter().any(|h| h.room_id == a.room_id) {
@@ -699,6 +718,7 @@ impl App {
                 initial: initial(&a.user_name).into(),
                 tint: tint_for(&a.user_name),
                 live: if a.live_status { 1 } else { 2 },
+                followed: self.store.borrow().is_following(&site_id, &a.room_id),
                 ..Default::default()
             });
             if !a.avatar.is_empty() {
@@ -1178,6 +1198,7 @@ impl App {
         let i = (ui.get_search_site() as usize).min(self.sites.len() - 1);
         let source = if ui.get_search_anchors() { Source::Anchors(q) } else { Source::Rooms(q) };
         ui.set_search_verify(false);
+        ui.set_search_login(false);
         self.start_feed(SEARCH, self.sites[i].clone(), source, "正在搜索…");
     }
 
@@ -1223,6 +1244,44 @@ impl App {
             return;
         }
         self.open_saved(&site, &a.room_id, &a.user_name, "", &a.avatar, "");
+    }
+
+    fn follow_search_anchor(&self, i: usize) {
+        let f = &self.feeds[SEARCH];
+        let Some(a) = f.anchors.borrow().get(i).cloned() else { return };
+        let Some(site) = f.site.borrow().as_ref().map(|s| s.id().to_string()) else { return };
+        // Douyin gives a room only while the streamer is live.
+        if a.room_id.is_empty() || a.room_id.contains(':') {
+            self.toast("抖音主播要在直播时进直播间关注");
+            return;
+        }
+        let on = self.store.borrow_mut().toggle_follow(Follow {
+            site,
+            room_id: a.room_id.clone(),
+            user_name: a.user_name.clone(),
+            avatar: a.avatar.clone(),
+            added_at: now_secs(),
+            tag: String::new(),
+        });
+        self.sync_search_follows();
+        self.rebuild_follows();
+        self.toast(if on { "已关注" } else { "已取消关注" });
+    }
+
+    /// Marks streamer search results that are (no longer) followed.
+    fn sync_search_follows(&self) {
+        let f = &self.feeds[SEARCH];
+        let Some(site) = f.site.borrow().as_ref().map(|s| s.id().to_string()) else { return };
+        let anchors = f.anchors.borrow();
+        let store = self.store.borrow();
+        for (i, a) in anchors.iter().enumerate() {
+            let Some(mut e) = f.rows.row_data(i) else { continue };
+            let on = store.is_following(&site, &a.room_id);
+            if e.followed != on {
+                e.followed = on;
+                f.rows.set_row_data(i, e);
+            }
+        }
     }
 
     // ---------- 分类 ----------
@@ -1584,7 +1643,7 @@ impl App {
     /// Adds a chat line; while scrolling is paused, lines wait and come in
     /// together once it resumes.
     fn push_line(&self, l: Line) {
-        let frozen = self.ui.upgrade().is_some_and(|u| u.get_chat_frozen());
+        let frozen = self.ui.upgrade().is_some_and(|u| u.get_chat_frozen() || u.get_chat_still());
         let mut held = self.held.borrow_mut();
         held.push_back(l);
         while held.len() > CHAT_KEEP {
@@ -1616,6 +1675,7 @@ impl App {
         ui.set_followed(on);
         self.toast(if on { "已关注" } else { "已取消关注" });
         self.rebuild_follows();
+        self.sync_search_follows();
     }
 
     // ---------- Follows and history ----------
@@ -2299,6 +2359,10 @@ impl App {
             if ui.get_page() == 5 {
                 ui.set_page(self.qr_return.get());
                 self.acc_fill();
+                // Logged in from a search that needed it: search again.
+                if self.qr_return.get() == 2 && ui.get_search_login() && !self.store.borrow().data.settings.douyin_cookie.is_empty() {
+                    self.search();
+                }
             }
         }
     }

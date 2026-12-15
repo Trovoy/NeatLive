@@ -122,6 +122,18 @@ impl std::fmt::Display for NeedsVerify {
 
 impl std::error::Error for NeedsVerify {}
 
+/// Search without a Douyin login: Douyin gives no results.
+#[derive(Debug)]
+pub struct NeedsLogin;
+
+impl std::fmt::Display for NeedsLogin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("抖音搜索需要先登录抖音")
+    }
+}
+
+impl std::error::Error for NeedsLogin {}
+
 /// Search is checked against the browser that logged in: its requests
 /// claim the same browser as the login page (Chrome 131 on Windows), or
 /// Douyin answers with a captcha and no results.
@@ -616,7 +628,7 @@ async fn search(keyword: &str, page: u32, channel: &str, kind: &str) -> Result<V
     }
     if v.i64_of("status_code") == 2483 {
         if user_cookie().trim().is_empty() {
-            bail!("抖音搜索需要先登录抖音");
+            return Err(NeedsLogin.into());
         }
         bail!("抖音登录已失效，请重新登录");
     }

@@ -658,6 +658,17 @@ public class MainActivity extends NativeActivity {
         }
     }
 
+    /** A web page, in the phone's browser. */
+    public void openUrl(String url) {
+        main.post(() -> {
+            try {
+                startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)));
+            } catch (android.content.ActivityNotFoundException e) {
+                // No browser: nothing to do.
+            }
+        });
+    }
+
     /** Forget a site's web session (logging out). */
     public void clearWebCookies(String site) {
         main.post(() -> resetCookies(site.equals("douyin") ? DROP_DOUYIN : KEEP_DOUYIN, null));

@@ -201,6 +201,14 @@ pub fn clear_web_cookies(site: &str) {
     });
 }
 
+/// A web page, in the phone's browser.
+pub fn open_url(url: &str) {
+    call("openUrl", |env, a| {
+        let s = env.new_string(url)?;
+        env.call_method(a, "openUrl", "(Ljava/lang/String;)V", &[JValue::Object(&s)]).map(|_| ())
+    });
+}
+
 /// Douyin's page with this login, to solve its captcha; reports "verified".
 pub fn open_verify(site: &str, title: &str, url: &str, cookie: &str, user_agent: &str) {
     call("openVerify", |env, a| {

@@ -28,6 +28,7 @@ export struct Entry {
     initial: string,
     tint: color,
     live: int,
+    followed: bool,
 }
 
 // One area in the 分类 grid.
@@ -630,8 +631,11 @@ component ShieldChip inherits Rectangle {
 component EntryRow inherits Rectangle {
     in property <Entry> entry;
     in property <bool> show-live;
+    // A 关注 button at the end (streamer search results).
+    in property <bool> show-follow;
     callback clicked;
     callback held;
+    callback follow;
     height: 68px;
     property <bool> long;
     ta := TouchArea {
@@ -673,6 +677,23 @@ component EntryRow inherits Rectangle {
                     font-size: 12px;
                     ink: root.entry.live == 1 ? Theme.text : Theme.dim;
                 }
+            }
+        }
+        if root.show-follow: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                height: 32px;
+                width: 84px;
+                border-radius: 16px;
+                background: root.entry.followed ? transparent : Theme.raised;
+                fl := HorizontalLayout {
+                    x: (parent.width - self.preferred-width) / 2;
+                    width: self.preferred-width;
+                    spacing: 3px;
+                    VerticalLayout { alignment: center; Icon { d: root.entry.followed ? Icons.check : Icons.plus; size: 13px; weight: 2.4px; color: root.entry.followed ? Theme.muted : Theme.accent; } }
+                    Label { text: root.entry.followed ? "已关注" : "关注"; font-size: 13px; font-weight: Theme.w-strong; ink: root.entry.followed ? Theme.muted : Theme.accent; }
+                }
+                TouchArea { clicked => { root.follow(); } }
             }
         }
     }
@@ -919,6 +940,8 @@ export component PhoneApp inherits Window {
     in-out property <int> page;
     // 我的 and 屏蔽词.
     in property <string> version;
+    // 0 the project page, 1 its third-party notices.
+    callback open-link(int);
     in-out property <bool> shield-on: true;
     in property <[string]> shield-words;
     in property <[string]> shield-users;
@@ -1050,6 +1073,7 @@ export component PhoneApp inherits Window {
     in-out property <string> search-text;
     in-out property <int> search-site;
     in-out property <bool> search-anchors;
+    callback follow-search-anchor(int);
     in property <[Card]> search-cards;
     in property <[Entry]> search-rows;
     in property <string> search-status: "输入关键词，搜索直播间或主播";
@@ -1074,6 +1098,10 @@ export component PhoneApp inherits Window {
     in-out property <bool> dm-on: true;
     in-out property <bool> paused;
     in-out property <bool> chat-frozen;
+    // A line is being long-pressed, or the block question is open: the
+    // list holds still so the line stays under the finger.
+    in-out property <bool> chat-pressing;
+    out property <bool> chat-still: root.chat-pressing || root.sheet == 2;
     in-out property <int> room-tab;
     in property <string> room-intro;
     in property <string> toast;
@@ -1132,6 +1160,8 @@ export component PhoneApp inherits Window {
     // Douyin wants its captcha solved before it searches.
     in property <bool> search-verify;
     callback search-verify-open();
+    in property <bool> search-login;
+    callback search-login-open();
     callback open-search-room(int);
     callback open-search-anchor(int);
     callback set-shield-on(bool);
@@ -1208,11 +1238,12 @@ export component PhoneApp inherits Window {
         }
 
         // ---------------- Home ----------------
-        if root.page == 0: Rectangle {
+        // Stays, hidden, while a page is on top, so each list keeps its
+        // place; fades back in when that page closes.
+        Rectangle {
             background: Theme.bg;
-            // Fades back in when a page on top closes.
-            opacity: 0;
-            init => { self.opacity = 1; }
+            opacity: root.page == 0 ? 1 : 0;
+            visible: self.opacity > 0.01;
             animate opacity { duration: 180ms; easing: ease-out; }
             // Header: title and search.
             Rectangle {
@@ -1517,7 +1548,9 @@ export component PhoneApp inherits Window {
         }
 
         // ---------------- Search ----------------
-        if root.page == 2: Rectangle {
+        // Stays, hidden, under a room opened from it, so the results keep their place.
+        if root.page == 2 || (root.page == 1 && root.back-page == 2): Rectangle {
+            visible: root.page == 2;
             background: Theme.bg;
             // Slides in from the right.
             x: root.width * 0.3;
@@ -1525,7 +1558,7 @@ export component PhoneApp inherits Window {
             animate x { duration: 280ms; easing: cubic-bezier(0.2, 0, 0, 1); }
             animate opacity { duration: 180ms; easing: ease-out; }
             // And back out when closed.
-            property <bool> out: root.closing;
+            property <bool> out: root.closing && root.closing-page == 2;
             changed out => { if self.out { self.x = root.width * 0.3; self.opacity = 0; } }
             // Typing starts at once on a fresh search; back from a room, the results stay in view.
             init => { self.x = 0; self.opacity = 1; if root.search-text == "" { input.focus(); } }
@@ -1571,6 +1604,7 @@ export component PhoneApp inherits Window {
                             font-size: 15px;
                             color: Theme.text;
                             single-line: true;
+                            input-type: search;
                             selection-background-color: self.preedit-text != "" ? transparent : Theme.accent-soft;
                             selection-foreground-color: Theme.text;
                             text <=> root.search-text;
@@ -1640,11 +1674,13 @@ export component PhoneApp inherits Window {
                         for e[i] in root.search-rows: EntryRow {
                             entry: e;
                             show-live: true;
+                            show-follow: true;
                             clicked => { root.open-search-anchor(i); }
+                            follow => { root.follow-search-anchor(i); }
                         }
                     }
                 }
-                if root.search-rows.length == 0 && !root.search-verify: Text {
+                if root.search-rows.length == 0 && !root.search-verify && !root.search-login: Text {
                     y: 110px;
                     height: 40px;
                     x: 32px;
@@ -1656,7 +1692,7 @@ export component PhoneApp inherits Window {
                     wrap: word-wrap;
                 }
             }
-            if root.search-verify: Rectangle {
+            if root.search-verify || root.search-login: Rectangle {
                 y: root.top-inset + 153px;
                 height: parent.height - self.y;
                 background: Theme.bg;
@@ -1673,13 +1709,13 @@ export component PhoneApp inherits Window {
                             background: Theme.panel;
                             border-width: 1px;
                             border-color: Theme.border;
-                            Icon { d: MeIcons.shield; size: 26px; weight: 1.8px; color: #C4C6CD; }
+                            Icon { d: root.search-login ? Icons.user : MeIcons.shield; size: 26px; weight: 1.8px; color: #C4C6CD; }
                         }
                     }
                     Rectangle { height: 16px; }
                     HorizontalLayout {
                         alignment: center;
-                        Label { height: 22px; text: "抖音需要先完成验证"; font-size: 15px; ink: Theme.text; }
+                        Label { height: 22px; text: root.search-login ? "抖音搜索需要先登录抖音" : "抖音需要先完成验证"; font-size: 15px; ink: Theme.text; }
                     }
                     Rectangle { height: 20px; }
                     HorizontalLayout {
@@ -1692,9 +1728,9 @@ export component PhoneApp inherits Window {
                             HorizontalLayout {
                                 padding-left: 28px;
                                 padding-right: 28px;
-                                Label { text: "去验证"; font-size: 15px; font-weight: Theme.w-strong; ink: Theme.on-accent; }
+                                Label { text: root.search-login ? "去登录" : "去验证"; font-size: 15px; font-weight: Theme.w-strong; ink: Theme.on-accent; }
                             }
-                            vt := TouchArea { clicked => { root.search-verify-open(); } }
+                            vt := TouchArea { clicked => { if root.search-login { root.search-login-open(); } else { root.search-verify-open(); } } }
                         }
                     }
                 }
@@ -1741,7 +1777,6 @@ export component PhoneApp inherits Window {
                     alignment: center;
                     spacing: 2px;
                     Text { text: "启用屏蔽"; font-size: 15px; color: Theme.text; }
-                    Text { text: "关掉后，关键词和用户屏蔽都暂时失效"; font-size: 12px; color: Theme.muted; overflow: elide; }
                 }
                 PhoneSwitch {
                     x: parent.width - self.width - 12px;
@@ -1847,18 +1882,9 @@ export component PhoneApp inherits Window {
                     }
                 }
             }
-            Text {
-                x: 20px;
-                y: root.top-inset + 232px;
-                width: parent.width - 40px;
-                text: root.shield-tab-users ? "这些用户发的弹幕都不显示。" : "弹幕里含有这些词就不显示。前后加 / 按正则匹配，如 /^\\d+$/";
-                font-size: 12px;
-                color: Theme.dim;
-                wrap: word-wrap;
-            }
             // The list, wrapped into rows by the app.
             Flickable {
-                y: root.top-inset + 270px;
+                y: root.top-inset + 240px;
                 height: parent.height - self.y - 70px - root.bottom-inset;
                 content-height: (root.shield-tab-users ? root.shield-users-height : root.shield-words-height) + 16px;
                 for c[i] in root.shield-tab-users ? root.shield-user-chips : root.shield-word-chips: ShieldChip {
@@ -1869,22 +1895,12 @@ export component PhoneApp inherits Window {
                 }
             }
             if (root.shield-tab-users ? root.shield-users.length : root.shield-words.length) == 0: Text {
-                y: root.top-inset + 300px;
+                y: root.top-inset + 270px;
                 height: 40px;
                 text: root.shield-tab-users ? "还没有屏蔽的用户" : "还没有屏蔽关键词";
                 font-size: 14px;
                 color: Theme.muted;
                 horizontal-alignment: center;
-            }
-            Text {
-                x: 24px;
-                y: parent.height - root.bottom-inset - 40px - self.height;
-                width: parent.width - 48px;
-                text: "在直播间里长按一条弹幕，可以直接屏蔽这个用户";
-                font-size: 12px;
-                color: Theme.dim;
-                horizontal-alignment: center;
-                wrap: word-wrap;
             }
         }
 
@@ -2158,11 +2174,11 @@ export component PhoneApp inherits Window {
                                 spacing: 3px;
                                 horizontal-stretch: 1;
                                 Text { text: "开启局域网同步"; font-size: 15px; color: Theme.text; }
-                                Text {
-                                    text: (root.lan-self == "" ? "" : root.lan-self + "\n") + "和同一个 Wi-Fi 里的电脑、手机互传关注、分组、历史和屏蔽词，不传登录信息";
+                                if root.lan-self != "": Text {
+                                    text: root.lan-self;
                                     font-size: 12px;
                                     color: Theme.muted;
-                                    wrap: word-wrap;
+                                    overflow: elide;
                                 }
                             }
                             VerticalLayout { alignment: center; PhoneSwitch { checked <=> root.lan-on; toggled(on) => { root.set-lan(on); } } }
@@ -2189,7 +2205,7 @@ export component PhoneApp inherits Window {
                         VerticalLayout {
                             if root.lan-devices.length == 0: Text {
                                 height: 60px;
-                                text: root.lan-on ? "正在找同一个网络里开着同步的设备…" : "开启后，这里会列出同一个网络里的设备";
+                                text: root.lan-on ? "正在搜索…" : "未开启";
                                 font-size: 13px;
                                 color: Theme.muted;
                                 horizontal-alignment: center;
@@ -2242,7 +2258,6 @@ export component PhoneApp inherits Window {
                                 spacing: 3px;
                                 horizontal-stretch: 1;
                                 Text { text: "发送时覆盖对方的数据"; font-size: 15px; color: Theme.text; }
-                                Text { text: "关着时合并到对方已有的数据里"; font-size: 12px; color: Theme.muted; wrap: word-wrap; }
                             }
                             VerticalLayout { alignment: center; PhoneSwitch { checked <=> root.sync-overwrite; toggled(on) => { root.set-sync-overwrite(on); } } }
                         }
@@ -2331,18 +2346,20 @@ export component PhoneApp inherits Window {
                     width: parent.width - 48px;
                 }
                 // Danmaku.
+                // The opacity goes on each line, not on this layer: a layer
+                // with opacity costs a whole extra pass every frame.
                 if root.dm-on && !root.pip: Rectangle {
-                    opacity: root.dm-opacity / 100;
+                    property <float> alpha: root.dm-opacity / 100;
                     for d in root.danmaku: Text {
                         x: parent.width - (root.now-ms - d.start) * (parent.width + 300px) / root.dm-duration;
                         y: (root.wide && root.chrome-shown ? 66px : 8px) + d.lane * root.dm-size * 1.45;
                         // Past the area after it shrank: gone, rather than over another lane.
                         visible: d.lane < root.lanes;
                         text: d.text;
-                        color: d.color;
+                        color: d.color.with-alpha(parent.alpha);
                         font-size: root.dm-size;
                         font-weight: 650;
-                        stroke: root.dm-stroke ? #000000B3 : transparent;
+                        stroke: root.dm-stroke ? Colors.black.with-alpha(0.7 * parent.alpha) : transparent;
                         stroke-width: root.dm-stroke ? 1.2px : 0px;
                         stroke-style: outside;
                         wrap: no-wrap;
@@ -2420,6 +2437,8 @@ export component PhoneApp inherits Window {
             if !root.wide: Rectangle {
                 y: root.video-y + root.video-h;
                 height: parent.height - self.y;
+                // Drawn once and kept: the video's frames don't redraw it.
+                cache-rendering-hint: true;
                 HorizontalLayout {
                     y: 0;
                     height: 70px;
@@ -2476,7 +2495,7 @@ export component PhoneApp inherits Window {
                 // Chat, newest at the bottom.
                 Rectangle {
                     y: 111px;
-                    height: parent.height - self.y - 56px - root.bottom-inset;
+                    height: parent.height - self.y - (root.room-tab == 0 ? 56px : 0px) - root.bottom-inset;
                     clip: true;
                     if root.room-tab == 0: list := VerticalLayout {
                         x: 16px;
@@ -2519,8 +2538,10 @@ export component PhoneApp inherits Window {
                                 pointer-event(e) => {
                                     if e.kind == PointerEventKind.down {
                                         hold.running = true;
+                                        root.chat-pressing = true;
                                     } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
                                         hold.running = false;
+                                        root.chat-pressing = false;
                                     }
                                 }
                             }
@@ -2601,8 +2622,8 @@ export component PhoneApp inherits Window {
                         font-size: 13px;
                     }
                 }
-                // Chat tools.
-                Rectangle {
+                // Chat tools, under the chat only.
+                if root.room-tab == 0: Rectangle {
                     y: parent.height - root.bottom-inset - 56px;
                     height: 56px;
                     Rectangle { y: 0; height: 1px; background: Theme.border; }
@@ -2951,30 +2972,9 @@ export component PhoneApp inherits Window {
                                     color: Theme.accent;
                                 }
                             }
-                            HorizontalLayout {
-                                padding-left: 12px;
-                                padding-right: 12px;
-                                Text {
-                                    height: 34px;
-                                    text: "进入直播间时自动选择，进去后还能再换";
-                                    font-size: 12px;
-                                    color: Theme.dim;
-                                    vertical-alignment: center;
-                                }
-                            }
                         }
                         if root.sheet-shown == 2: VerticalLayout {
                             spacing: 10px;
-                            HorizontalLayout {
-                                padding-left: 12px;
-                                padding-right: 12px;
-                                Text {
-                                    text: "这个用户发的弹幕都不再显示，可以在「我的 → 屏蔽词」里取消。";
-                                    font-size: 13px;
-                                    color: Theme.muted;
-                                    wrap: word-wrap;
-                                }
-                            }
                             HorizontalLayout {
                                 padding: 4px;
                                 spacing: 10px;
@@ -3133,14 +3133,22 @@ export component PhoneApp inherits Window {
                                 answered(yes) => { root.sheet = 0; root.answer-offer(yes); }
                             }
                         }
-                        if root.sheet-shown == 3: HorizontalLayout {
-                            padding-left: 12px;
-                            padding-right: 12px;
-                            Text {
-                                text: "简洁、轻快的多平台直播聚合客户端。基于开源项目 dart_simple_live 用 Rust 重写，以 GPL-3.0 协议发布。\n\ngithub.com/Trovoy/NeatLive";
-                                font-size: 13px;
-                                color: Theme.muted;
-                                wrap: word-wrap;
+                        if root.sheet-shown == 3: VerticalLayout {
+                            spacing: 10px;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                Text {
+                                    text: "简洁、轻快的多平台直播聚合客户端。基于开源项目 dart_simple_live 用 Rust 重写，以 GPL-3.0 协议发布。";
+                                    font-size: 13px;
+                                    color: Theme.muted;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            SheetButtons {
+                                no: "开源许可";
+                                yes: "项目主页";
+                                answered(yes) => { root.open-link(yes ? 0 : 1); }
                             }
                         }
                         Rectangle { height: 6px; }

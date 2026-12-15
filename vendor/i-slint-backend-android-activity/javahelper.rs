@@ -514,11 +514,16 @@ impl JavaHelper {
                     } else {
                         AndroidInputType::TYPE_TEXT_FLAG_MULTI_LINE(env)?
                     };
+                    // NeatLive: a search field asks for the keyboard's search key.
+                    // Bit 30 is no Android flag; the Java side takes it off.
+                    let search_flag =
+                        if matches!(data.input_type, InputType::Search) { 0x4000_0000 } else { 0 };
                     AndroidInputType::TYPE_CLASS_TEXT(env)?
                         | capitalization_flag
                         | auto_correct_flag
                         | no_suggestions_flag
                         | multi_line_flag
+                        | search_flag
                 }
                 InputType::Password => {
                     AndroidInputType::TYPE_TEXT_VARIATION_PASSWORD(env)?
