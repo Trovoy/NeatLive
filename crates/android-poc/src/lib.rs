@@ -742,6 +742,11 @@ impl App {
         ui.set_hwdec(s.hwdec);
         HWDEC.store(s.hwdec, Ordering::Relaxed);
         ui.set_pip_on(s.pip);
+        self.show_ratio(match s.aspect {
+            1 => 2,
+            2 => 1,
+            n => n.clamp(0, 4),
+        });
         let or = |v: i32, d: i32| if v > 0 { v } else { d };
         ui.set_dm_font(or(s.dm_font_px, 18).clamp(12, 28) as f32);
         ui.set_dm_opacity(or(s.dm_opacity_pct, 80).clamp(20, 100) as f32);
@@ -2558,8 +2563,19 @@ impl App {
         });
     }
 
-    /// 画面比例: 适应, 填满, 拉伸, 16:9, 4:3. Kept for later rooms too.
+    /// 画面比例: 适应, 填满, 拉伸, 16:9, 4:3. Saved in settings as `aspect`,
+    /// which the desktop app shares for 0 fit, 1 stretch, 2 fill.
     fn set_ratio(&self, i: i32) {
+        let aspect = match i {
+            1 => 2,
+            2 => 1,
+            n => n.clamp(0, 4),
+        };
+        self.set_setting(|s| s.aspect = aspect);
+        self.show_ratio(i);
+    }
+
+    fn show_ratio(&self, i: i32) {
         use mpv_player::Fit;
         let fit = match i {
             1 => Fit::Fill,
