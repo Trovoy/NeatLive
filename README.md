@@ -4,11 +4,12 @@
 
 # NeatLive
 
-**简洁、轻快的多平台直播聚合客户端 · Windows**
+**简洁、轻快的多平台直播聚合客户端 · Windows / Android**
 
-在一个窗口里看虎牙、斗鱼、哔哩哔哩、抖音、快手的直播和弹幕
+在电脑和手机上看虎牙、斗鱼、哔哩哔哩、抖音、快手的直播和弹幕
 
 ![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?style=flat-square)
+![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat-square)
 ![Rust](https://img.shields.io/badge/Rust-Slint%20%2B%20libmpv-B7410E?style=flat-square)
 ![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-2E7D32?style=flat-square)
 ![No telemetry](https://img.shields.io/badge/遥测-无-555?style=flat-square)
@@ -39,14 +40,16 @@
 
 ## 简介
 
-NeatLive 是开源项目 [Simple Live](https://github.com/xiaoyaocz/dart_simple_live)（Flutter 版）的 Windows 重写版：功能参照原版，界面重新设计，程序用 Rust 编写。它是独立项目，和原版作者没有隶属关系。
+NeatLive 是开源项目 [Simple Live](https://github.com/xiaoyaocz/dart_simple_live)（Flutter 版）的 Windows 和 Android 重写版：功能参照原版，界面重新设计，程序用 Rust 编写。它是独立项目，和原版作者没有隶属关系。
 
-- **一个文件**：正式版只有一个 `NeatLive.exe`，不用安装
+- **一个文件**：电脑版只有一个 `NeatLive.exe`，不用安装；手机版是一个 APK
 - **轻快**：界面用 [Slint](https://slint.dev) 原生绘制，播放用 [mpv](https://mpv.io) 并开启硬件解码；界面不依赖浏览器内核
 - **不收集数据**：没有统计、遥测或广告；除了各直播平台和你自己填写的地址，不连接任何服务器
 - **可核对**：源码完整公开，每个正式版都注明对应的提交，并附 SHA-256
 
 ## 下载与运行
+
+### Windows
 
 在本仓库的 **Releases** 页面下载 `NeatLive.exe`，双击运行。
 
@@ -62,6 +65,16 @@ NeatLive 是开源项目 [Simple Live](https://github.com/xiaoyaocz/dart_simple_
 > [!NOTE]
 > exe 没有购买代码签名证书，第一次运行时 Windows 可能提示“Windows 已保护你的电脑”，点 **更多信息 → 仍要运行** 即可。个别杀毒软件可能误报，原因是程序会释放内嵌的 DLL，并内置了脚本引擎。源码和构建方法都公开，你可以自己编译后核对。
 
+### Android
+
+在 **Releases** 页面下载 `NeatLive-<版本>.apk`，在手机上打开安装。没有上架应用商店，安装时系统会询问是否允许安装来自浏览器或文件管理器的应用，允许即可。
+
+| 项目 | 说明 |
+| --- | --- |
+| 系统 | Android 8.0 及以上，64 位 ARM 手机（另含 x86_64，供模拟器使用） |
+| 权限 | 只有网络、Wi-Fi 状态和局域网广播（用于局域网同步）；保存截图和二维码时写入相册，不读取相册 |
+| 校验 | 安装包的签名证书 SHA-256 为 `1db8dc1d8cbbe2c64a974c77f6191be1c15cf914ebd5bd9f768b6078ee79cb48`，以后的版本都用同一个证书签名 |
+
 ## 功能
 
 | | |
@@ -76,6 +89,8 @@ NeatLive 是开源项目 [Simple Live](https://github.com/xiaoyaocz/dart_simple_
 | **账号** | 可登录哔哩哔哩、斗鱼、抖音、快手。抖音、快手在官方网页里登录，软件只读取登录后的 Cookie |
 | **备份与同步** | 导出 / 导入文件；WebDAV（存到你自己的网盘）；局域网同步，可以和手机上的原版 Simple Live 互传关注 |
 | **其他** | 深色 / 浅色 / 跟随系统主题，6 种强调色，最小化到托盘，定时关闭，只运行一个实例 |
+
+手机版目前有：首页推荐、分区、搜索；直播间的弹幕和聊天栏（同样合并刷屏、单独标出醒目留言）；清晰度、线路、硬件解码；横屏全屏里的截图、定时关闭、画面比例；离开应用时小窗继续播放；关注和分组、观看历史、屏蔽词、弹幕设置；四个平台的扫码登录和网页登录，并能校验登录是否仍然有效；和电脑版、原版 Simple Live 局域网同步。电视直播源、开播提醒、WebDAV 和备份文件、多画面目前只有电脑版有。
 
 支持的平台：虎牙、斗鱼、哔哩哔哩、抖音、快手。平台随时可能修改接口，某个平台暂时打不开时，请在 Issues 反馈。
 
@@ -95,6 +110,8 @@ NeatLive **不使用任何第三方服务器，没有统计或遥测**。它只�
 | `%APPDATA%\NeatLive\logs\` | 调试日志，只在设置里打开“记录调试日志”后才写；网址参数、Cookie、令牌等写入前会被隐去 |
 | `%LOCALAPPDATA%\NeatLive\mpv\` | 释放出来的 libmpv，每次加载前核对 SHA-256 |
 | `图片\NeatLive\` | 截图 |
+
+手机版的数据都在应用自己的私有目录里，其他应用读不到；登录 Cookie 用 Android Keystore 里的密钥加密，已关闭系统备份，卸载应用即全部删除。截图和保存的登录二维码存到相册的 `Pictures/NeatLive`。
 
 备份文件、WebDAV 备份和局域网同步**只包含关注、分组、历史和屏蔽词**，不包含登录信息、密码和电视直播源。对方通过局域网发来的数据，要你在 NeatLive 里确认后才会导入。
 
@@ -159,6 +176,14 @@ powershell -ExecutionPolicy Bypass -File tools\build-release.ps1
 
 打包发布：`tools\package-release.ps1` 要求代码已全部提交，构建后在 `dist\` 生成 exe、带许可证的 zip、`SHA256SUMS.txt` 和发布说明。
 
+构建安卓版：
+
+```bash
+tools/build-android.sh [x86_64|arm64|all]
+```
+
+需要 Android SDK、NDK 和 JDK（`ANDROID_HOME`、`ANDROID_NDK_ROOT`、`JAVA_HOME`），以及 `third_party/mpv-android/<ABI>/libmpv.so`：不在仓库里，用 `tools/build-libmpv-android.sh` 在 MSYS2 里编译。脚本同样替换掉本机路径，并在打包后检查安装包里不再有用户名和本机路径。设置 `NEATLIVE_KEYSTORE` 和 `NEATLIVE_KEYSTORE_PASS_FILE`（或 `NEATLIVE_KEYSTORE_PASS`）时用该密钥签名，否则用 Android 调试密钥。
+
 测试：
 
 ```powershell
@@ -176,9 +201,12 @@ cargo test -p neat-live -p live-core -p mpv-player
 | --- | --- |
 | `crates/live-core` | 各平台的接口：直播间信息、取流、弹幕、搜索、分区。每个平台一个文件，在 `src/sites/` |
 | `crates/mpv-player` | libmpv 的封装：运行时加载 DLL，用 OpenGL 渲染到界面下层 |
-| `crates/app` | 界面（`ui/*.slint`）和程序本体（`src/`） |
+| `crates/shared` | 两个版本共用的部分：关注、历史和设置的保存，加密，局域网同步，格式规则 |
+| `crates/app` | 电脑版的界面（`ui/*.slint`）和程序本体（`src/`） |
+| `crates/android-poc` | 手机版：界面（`ui/phone.slint`）、程序本体（`src/`）和安卓部分（`android/`） |
+| `vendor/i-slint-backend-android-activity` | Slint 安卓后端的副本，加了触摸重采样，让高刷新率屏幕上的拖动均匀。升级 Slint 时要把这处改动重新加上 |
 | `vendor/i-slint-renderer-skia` | Slint 渲染器的副本，只改了画字的一个函数（`draw_glyph_run`），让小字号中文更清晰。升级 Slint 时要把这处改动重新加上 |
-| `third_party/mpv` | libmpv 的头文件、编译说明和源码版本 |
+| `third_party/mpv` | libmpv 的头文件、编译说明和源码版本；`third_party/mpv-android` 放手机版的 libmpv.so |
 | `tools/` | 编译 libmpv、构建和打包正式版、生成第三方组件清单的脚本 |
 | `design/` | 应用图标的设计稿 |
 
