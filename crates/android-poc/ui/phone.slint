@@ -246,12 +246,11 @@ component TextButton inherits Rectangle {
 component Picker inherits Rectangle {
     in property <string> text;
     in property <bool> open;
-    in property <bool> filled;
     callback clicked;
     height: 40px;
     width: row.preferred-width + 18px;
     border-radius: 8px;
-    background: root.open || root.filled ? #FFFFFF14 : transparent;
+    background: root.open ? #FFFFFF14 : transparent;
     row := HorizontalLayout {
         x: 10px;
         spacing: 3px;
@@ -2639,9 +2638,11 @@ export component PhoneApp inherits Window {
                     width: parent.bar-w;
                     height: 48px;
                     radius: 16px;
-                    fill: Theme.player-bar;
+                    // Solid, rim and face alike: over video a see-through rim
+                    // showed the picture around the bar. Only its top is lit.
+                    fill: #121317;
                     rim-top: #FFFFFF2A;
-                    rim-bottom: #FFFFFF0C;
+                    rim-bottom: #121317;
                     HorizontalLayout {
                         padding-left: 4px;
                         padding-right: 8px;
@@ -2673,9 +2674,11 @@ export component PhoneApp inherits Window {
                     width: parent.bar-w;
                     height: 56px;
                     radius: 16px;
-                    fill: Theme.player-bar;
+                    // Solid, rim and face alike: over video a see-through rim
+                    // showed the picture around the bar. Only its top is lit.
+                    fill: #121317;
                     rim-top: #FFFFFF2A;
-                    rim-bottom: #FFFFFF0C;
+                    rim-bottom: #121317;
                     // Three groups: playback left, danmaku centre, picture right.
                     HorizontalLayout {
                         x: 8px;
@@ -2708,7 +2711,6 @@ export component PhoneApp inherits Window {
                             q := Picker {
                                 text: root.qualities.length > root.quality ? root.qualities[root.quality] : "清晰度";
                                 open: root.menu == 1;
-                                filled: true;
                                 clicked => { root.menu = root.menu == 1 ? 0 : 1; }
                             }
                         }
