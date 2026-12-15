@@ -631,8 +631,7 @@ export component HomePage inherits Rectangle {
                         alignment: center;
                         spacing: 12px;
                         Text {
-                            text: (root.anchor-mode ? "没有找到相关的主播" : "没有找到正在直播的房间")
-                                + (ks ? "。快手不登录时常常搜不到结果，登录后再试" : root.anchor-mode ? "" : "，可以切到“主播”看看没开播的");
+                            text: root.anchor-mode ? "没有找到相关的主播" : "没有找到正在直播的房间";
                             color: Theme.muted;
                             font-size: 13px;
                             horizontal-alignment: center;

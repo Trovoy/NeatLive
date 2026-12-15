@@ -239,7 +239,7 @@ component ShieldList inherits VerticalLayout {
     VerticalLayout {
         spacing: 3px;
         Text { text: root.title + (root.items.length > 0 ? "（" + root.items.length + "）" : ""); font-size: 14px; color: Theme.text; }
-        Text { text: root.hint; font-size: 12px; color: Theme.muted; wrap: word-wrap; }
+        if root.hint != "": Text { text: root.hint; font-size: 12px; color: Theme.muted; wrap: word-wrap; }
     }
     HorizontalLayout {
         spacing: 8px;
@@ -352,7 +352,6 @@ export component SettingsPage inherits Rectangle {
                         Row {
                             icon: Icons.palette;
                             title: "强调色";
-                            subtitle: "用于选中项、按钮和开关";
                             AccentSwatches { }
                         }
                     }
@@ -361,7 +360,6 @@ export component SettingsPage inherits Rectangle {
                         Row {
                             icon: Icons.user;
                             title: "显示头像";
-                            subtitle: "在直播间卡片的标题旁显示主播头像";
                             Switch { checked <=> Prefs.show-avatar; }
                         }
                     }
@@ -370,7 +368,6 @@ export component SettingsPage inherits Rectangle {
                         Row {
                             title: "点关闭按钮时";
                             icon: Icons.close;
-                            subtitle: Prefs.close-to-tray ? "软件留在任务栏右下角的托盘里，开播提醒照常；右键托盘图标可以退出" : "直接退出软件";
                             Select {
                                 options: ["最小化到托盘", "退出软件"];
                                 value: Prefs.close-to-tray ? 0 : 1;
@@ -380,13 +377,11 @@ export component SettingsPage inherits Rectangle {
                                         Row {
                             title: "记住窗口位置和大小";
                             icon: Icons.display;
-                            subtitle: "下次打开时恢复；原来的位置不在任何屏幕上时会自动放回主屏幕";
                             Switch { checked <=> Prefs.remember-window; }
                         }
                         Row {
                             icon: Icons.pin;
                             title: "始终置顶";
-                            subtitle: "窗口总在其他窗口上面";
                             Switch { checked <=> Prefs.always-on-top; toggled => { Prefs.always-on-top-changed(); } }
                         }
                     }
@@ -402,7 +397,6 @@ export component SettingsPage inherits Rectangle {
                         Row {
                             title: "哔哩哔哩";
                             icon: Icons.user;
-                            subtitle: Prefs.bili-logged ? "已登录，弹幕能看到发送者的完整昵称" : "登录后弹幕能显示发送者的完整昵称";
                             if Prefs.bili-logged: Appear { HorizontalLayout {
                                 spacing: 10px;
                                 alignment: end;
@@ -431,7 +425,7 @@ export component SettingsPage inherits Rectangle {
                         Row {
                             title: "斗鱼";
                             icon: Icons.user;
-                            subtitle: Prefs.douyu-account != "" ? Prefs.douyu-account : "不登录也能看，但高画质可能过十来分钟就断流";
+                            subtitle: Prefs.douyu-account;
                             HorizontalLayout {
                                 spacing: 8px;
                                 alignment: end;
@@ -443,8 +437,7 @@ export component SettingsPage inherits Rectangle {
                         Row {
                             title: "抖音";
                             icon: Icons.user;
-                            subtitle: Prefs.web-login-site == "douyin" ? "请在弹出的抖音官方登录页里扫码，登录后会自动完成"
-                                : Prefs.douyin-account != "" ? Prefs.douyin-account : "搜索抖音直播需要登录";
+                            subtitle: Prefs.douyin-account;
                             HorizontalLayout {
                                 spacing: 8px;
                                 alignment: end;
@@ -460,8 +453,7 @@ export component SettingsPage inherits Rectangle {
                         Row {
                             title: "快手";
                             icon: Icons.user;
-                            subtitle: Prefs.web-login-site == "kuaishou" ? "请在弹出的快手官方登录页里扫码，登录后会自动完成"
-                                : Prefs.kuaishou-account != "" ? Prefs.kuaishou-account : "看快手弹幕和搜索需要登录";
+                            subtitle: Prefs.kuaishou-account;
                             HorizontalLayout {
                                 spacing: 8px;
                                 alignment: end;
@@ -477,7 +469,6 @@ export component SettingsPage inherits Rectangle {
                                     }
                     Section {
                         title: "平台";
-                        note: "调整首页和分类里平台的顺序，关掉不看的平台。已关注的主播不受影响";
                         for s[i] in Prefs.site-rows: Row {
                             icon: Icons.tv;
                             title: s.name;
@@ -502,7 +493,6 @@ export component SettingsPage inherits Rectangle {
                         Row {
                             title: "默认清晰度";
                             icon: Icons.display;
-                            subtitle: "进入直播间时自动选择";
                             Select {
                                 options: ["最高", "中等", "最低"];
                                 value <=> Prefs.quality-pref;
@@ -511,7 +501,6 @@ export component SettingsPage inherits Rectangle {
                         Row {
                             title: "硬件解码";
                             icon: Icons.gear;
-                            subtitle: "用显卡解码，更省 CPU；画面异常时可以关掉试试";
                             Switch {
                                 checked <=> Prefs.hwdec;
                                 toggled => { Prefs.player-changed(); }
@@ -520,7 +509,6 @@ export component SettingsPage inherits Rectangle {
                         Row {
                             title: "画面比例";
                             icon: Icons.fullscreen;
-                            subtitle: "铺满会裁掉超出窗口的部分";
                             Select {
                                 options: ["适应窗口", "拉伸", "铺满"];
                                 value <=> Prefs.aspect;
@@ -533,7 +521,6 @@ export component SettingsPage inherits Rectangle {
                         Row {
                             title: "显卡偏好";
                             icon: Icons.display;
-                            subtitle: "有独立显卡的电脑可以选高性能，画面更稳；笔记本想省电就选省电。重启软件后生效";
                             Select {
                                 options: ["系统默认", "省电", "高性能"];
                                 value <=> Prefs.gpu-pref;
@@ -546,7 +533,6 @@ export component SettingsPage inherits Rectangle {
                         Row {
                             title: "启用定时关闭";
                             icon: Icons.clock;
-                            subtitle: "从进入直播间开始倒计时，到点后关闭软件";
                             Switch {
                                 checked <=> Prefs.auto-exit;
                                 toggled => { Prefs.timers-changed(); }
@@ -570,16 +556,7 @@ export component SettingsPage inherits Rectangle {
                             padding-top: 12px;
                             padding-bottom: 14px;
                             spacing: 10px;
-                            VerticalLayout {
-                                spacing: 3px;
-                                Text { text: "高级 mpv 参数"; font-size: 14px; color: Theme.text; }
-                                Text {
-                                    text: "每行一个 名称=值，会覆盖上面的播放设置。不清楚用途的话请不要改";
-                                    font-size: 12px;
-                                    color: Theme.muted;
-                                    wrap: word-wrap;
-                                }
-                            }
+                            Text { text: "高级 mpv 参数"; font-size: 14px; color: Theme.text; }
                             Rectangle {
                                 height: 96px;
                                 border-radius: 8px;
@@ -672,7 +649,6 @@ export component SettingsPage inherits Rectangle {
                         Row {
                             title: "描边";
                             icon: Icons.chat;
-                            subtitle: "给弹幕加黑色描边，在亮的画面上更好认";
                             Switch { checked <=> Prefs.dm-stroke; }
                         }
                                     }
@@ -681,12 +657,10 @@ export component SettingsPage inherits Rectangle {
                         Row {
                             title: "启用屏蔽";
                             icon: Icons.shield;
-                            subtitle: "关闭后关键词和用户屏蔽都暂时失效";
                             Switch { checked <=> Prefs.shield-on; }
                         }
                         ShieldList {
                             title: "关键词";
-                            hint: "包含关键词的弹幕不显示；用 /…/ 包起来按正则匹配，例如 /\\d{6,}/ 屏蔽长串数字";
                             placeholder: "输入关键词，回车添加";
                             empty-text: "还没有屏蔽关键词";
                             items: Prefs.shield-words;
@@ -695,7 +669,6 @@ export component SettingsPage inherits Rectangle {
                         }
                         ShieldList {
                             title: "用户";
-                            hint: "这些用户名发的弹幕不显示，所有平台通用";
                             placeholder: "输入用户名，回车添加";
                             empty-text: "还没有屏蔽用户";
                             items: Prefs.shield-users;
@@ -715,7 +688,6 @@ export component SettingsPage inherits Rectangle {
                         Row {
                             title: "画面间距";
                             icon: Icons.tiles;
-                            subtitle: "同时看多个直播间时，画面之间留多宽的缝";
                             Select {
                                 options: ["无", "窄", "宽"];
                                 value <=> Prefs.multi-gap;
@@ -735,7 +707,6 @@ export component SettingsPage inherits Rectangle {
                         Row {
                             title: "自动刷新开播状态";
                             icon: Icons.refresh;
-                            subtitle: "软件开着时定期检查关注的主播有没有开播";
                             Switch {
                                 checked <=> Prefs.follow-auto;
                                 toggled => { Prefs.timers-changed(); }
@@ -753,14 +724,12 @@ export component SettingsPage inherits Rectangle {
                         Row {
                             title: "开播提醒";
                             icon: Icons.heart;
-                            subtitle: Prefs.follow-auto ? "关注的主播开播时弹出系统通知" : "需要先打开“自动刷新开播状态”";
                             Switch {
                                 checked <=> Prefs.live-notify;
                             }
                         }
                         ShieldList {
                             title: "关注分组";
-                            hint: "在关注页点主播右侧的三个点，就可以把主播移到分组。删除分组不会取消关注。";
                             placeholder: "新分组名称，比如“常看”";
                             empty-text: "还没有分组";
                             items: Prefs.tags;
@@ -840,13 +809,11 @@ export component SettingsPage inherits Rectangle {
                         Row {
                             title: "导出到文件";
                             icon: Icons.data;
-                            subtitle: "关注、分组、观看历史和屏蔽词。不包含账号登录信息";
                             Chip { label: "导出…"; clicked => { Prefs.export-data(); } }
                         }
                         Row {
                             title: "从文件导入";
                             icon: Icons.data;
-                            subtitle: "合并到现有数据，不会删除已有的关注";
                             Chip { label: "导入…"; clicked => { Prefs.import-data(); } }
                         }
                         // Lines up with the rows' titles above, with their divider.
@@ -860,7 +827,6 @@ export component SettingsPage inherits Rectangle {
                             VerticalLayout {
                                 spacing: 3px;
                                 Text { text: "WebDAV 同步"; font-size: 14px; color: Theme.text; }
-                                Text { text: "在多台电脑间同步，备份会存到这个地址下的 NeatLive 文件夹。坚果云等网盘都支持 WebDAV"; font-size: 12px; color: Theme.muted; wrap: word-wrap; }
                             }
                             TextField { placeholder: "地址，比如 https://dav.jianguoyun.com/dav/"; text: Prefs.dav-url; edited(t) => { Prefs.dav-url = t; } }
                             HorizontalLayout {
@@ -882,7 +848,6 @@ export component SettingsPage inherits Rectangle {
                         Row {
                             title: "局域网同步";
                             icon: Icons.tiles;
-                            subtitle: "和同一个网络里的手机、电脑互传关注、分组、观看历史和屏蔽词，可以和原版 Simple Live 互通。不会传账号登录信息";
                             Switch { checked <=> Prefs.lan-on; toggled(on) => { Prefs.lan-toggled(on); } }
                         }
                         if Prefs.lan-on: Appear {
@@ -963,7 +928,6 @@ export component SettingsPage inherits Rectangle {
                         Row {
                             title: "发送时覆盖对方的数据";
                             icon: Icons.layers;
-                            subtitle: "关闭时合并到对方已有的数据里；打开后对方原来的关注、历史和屏蔽词会被替换";
                             Switch { checked <=> Prefs.sync-overwrite; }
                         }
                         if Prefs.device-status != "": Appear {
@@ -983,7 +947,7 @@ export component SettingsPage inherits Rectangle {
                         Row {
                             title: "记录调试日志";
                             icon: Icons.data;
-                            subtitle: Prefs.log-status != "" ? Prefs.log-status : "遇到问题时打开，把日志文件发给开发者帮助排查。日志里不含 Cookie 和密码";
+                            subtitle: Prefs.log-status;
                             HorizontalLayout {
                                 spacing: 10px;
                                 alignment: end;
