@@ -6,8 +6,9 @@
 #   tools/build-android.sh [x86_64|arm64|all]     (default: all)
 #
 # Needs ANDROID_HOME, ANDROID_NDK_ROOT and JAVA_HOME. Signs with
-# NEATLIVE_KEYSTORE / NEATLIVE_KEYSTORE_PASS (and NEATLIVE_KEY_ALIAS, default
-# the keystore's only key), else with the Android debug key.
+# NEATLIVE_KEYSTORE and its password from NEATLIVE_KEYSTORE_PASS_FILE (a file)
+# or NEATLIVE_KEYSTORE_PASS (and NEATLIVE_KEY_ALIAS, default the keystore's
+# only key), else with the Android debug key.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")/.."
@@ -67,7 +68,7 @@ out=target/android
 rm -rf "$out" && mkdir -p "$out/classes"
 for t in "${targets[@]}"; do
   cargo apk build -p neat-live-android --release --target "$t"
-  (cd "$out" && "$JAVA_HOME/bin/jar" xf "$root/target/release/apk/NeatLivePoC.apk" lib)
+  (cd "$out" && "$JAVA_HOME/bin/jar" xf "$root/target/release/apk/NeatLive.apk" lib)
 done
 
 # Java.
@@ -103,7 +104,9 @@ fi
 rm -rf "$out/check"
 apk="$out/NeatLive-$version.apk"
 if [[ -n "${NEATLIVE_KEYSTORE:-}" ]]; then
-  "$bt/apksigner$ext" sign --ks "$NEATLIVE_KEYSTORE" --ks-pass env:NEATLIVE_KEYSTORE_PASS \
+  pass=env:NEATLIVE_KEYSTORE_PASS
+  [[ -n "${NEATLIVE_KEYSTORE_PASS_FILE:-}" ]] && pass=file:$NEATLIVE_KEYSTORE_PASS_FILE
+  "$bt/apksigner$ext" sign --ks "$NEATLIVE_KEYSTORE" --ks-pass "$pass" \
     ${NEATLIVE_KEY_ALIAS:+--ks-key-alias "$NEATLIVE_KEY_ALIAS"} --out "$apk" "$out/aligned.apk"
 else
   "$bt/apksigner$ext" sign --ks "$home/.android/debug.keystore" --ks-pass pass:android --out "$apk" "$out/aligned.apk"

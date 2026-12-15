@@ -28,8 +28,8 @@ jni = "0.21"
 slint-build = "1"
 
 [package.metadata.android]
-package = "io.github.trovoy.neatlive.poc"
-apk_name = "NeatLivePoC"
+package = "io.github.trovoy.neatlive"
+apk_name = "NeatLive"
 # Per-ABI folders (x86_64/, arm64-v8a/) holding libmpv.so from
 # tools/build-libmpv-android.sh.
 runtime_libs = "../../third_party/mpv-android"
