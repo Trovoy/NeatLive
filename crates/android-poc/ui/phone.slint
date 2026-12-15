@@ -2638,11 +2638,13 @@ export component PhoneApp inherits Window {
                     width: parent.bar-w;
                     height: 48px;
                     radius: 16px;
-                    // Solid, rim and face alike: over video a see-through rim
-                    // showed the picture around the bar. Only its top is lit.
+                    // One solid layer: over video a see-through rim showed the
+                    // picture around the bar, and a sheen set the face apart from
+                    // the rim. Only the top edge is lit.
                     fill: #121317;
                     rim-top: #FFFFFF2A;
                     rim-bottom: #121317;
+                    sheen: false;
                     HorizontalLayout {
                         padding-left: 4px;
                         padding-right: 8px;
@@ -2674,11 +2676,13 @@ export component PhoneApp inherits Window {
                     width: parent.bar-w;
                     height: 56px;
                     radius: 16px;
-                    // Solid, rim and face alike: over video a see-through rim
-                    // showed the picture around the bar. Only its top is lit.
+                    // One solid layer: over video a see-through rim showed the
+                    // picture around the bar, and a sheen set the face apart from
+                    // the rim. Only the top edge is lit.
                     fill: #121317;
                     rim-top: #FFFFFF2A;
                     rim-bottom: #121317;
+                    sheen: false;
                     // Three groups: playback left, danmaku centre, picture right.
                     HorizontalLayout {
                         x: 8px;

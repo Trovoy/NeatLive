@@ -446,6 +446,9 @@ export component LitSurface inherits Rectangle {
     in property <length> radius: 13px;
     in property <color> rim-top: Theme.rim-top;
     in property <color> rim-bottom: Theme.rim-bottom;
+    // Off for a solid surface whose rim matches its face, where the sheen
+    // would show the face as a lighter layer inside the rim.
+    in property <bool> sheen: true;
     border-radius: root.radius;
     background: @linear-gradient(180deg, root.rim-top 0%, root.rim-bottom 45%, root.rim-bottom 100%);
     VerticalLayout {
@@ -453,7 +456,7 @@ export component LitSurface inherits Rectangle {
     face := Rectangle {
         border-radius: max(0px, root.radius - 1px);
         background: root.fill;
-        Rectangle {
+        if root.sheen: Rectangle {
             border-radius: parent.border-radius;
             background: @linear-gradient(160deg, Theme.sheen 0%, Theme.sheen.transparentize(1) 55%);
         }
