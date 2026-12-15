@@ -58,11 +58,13 @@ public class MainActivity extends NativeActivity {
     }
 
     // Without asking, the system runs the app at 60Hz even on a 120/165Hz
-    // screen: ask for the fastest mode at the current resolution.
+    // screen: ask for the fastest mode up to 120Hz at the current resolution.
+    // Not faster: a drag draws a frame per touch event, about 120 a second,
+    // and on a 165Hz screen those land unevenly, so drags judder.
     private float refresh;
 
-    // The drawing surface asks for that rate as well: some systems (ColorOS)
-    // keep apps at 120Hz unless the surface itself asks.
+    // The drawing surface asks for that rate as well. ColorOS goes by its own
+    // high-refresh list instead: an app on it runs at the screen's top rate.
     @Override
     public void surfaceChanged(android.view.SurfaceHolder holder, int format, int width, int height) {
         super.surfaceChanged(holder, format, width, height);
@@ -79,13 +81,14 @@ public class MainActivity extends NativeActivity {
     private void fastestRefresh() {
         android.view.Display d = getWindowManager().getDefaultDisplay();
         android.view.Display.Mode cur = d.getMode();
-        // Up to 165Hz: faster modes (185Hz on some phones) are for games.
-        android.view.Display.Mode best = cur;
+        android.view.Display.Mode best = null;
         for (android.view.Display.Mode m : d.getSupportedModes()) {
             if (m.getPhysicalWidth() == cur.getPhysicalWidth() && m.getPhysicalHeight() == cur.getPhysicalHeight()
-                    && m.getRefreshRate() < 166f && m.getRefreshRate() > best.getRefreshRate()) best = m;
+                    && m.getRefreshRate() < 121f && (best == null || m.getRefreshRate() > best.getRefreshRate())) best = m;
         }
+        if (best == null) best = cur;
         refresh = best.getRefreshRate();
+        android.util.Log.i("NeatLive", "refresh " + refresh + "Hz (screen at " + cur.getRefreshRate() + "Hz)");
         WindowManager.LayoutParams p = getWindow().getAttributes();
         p.preferredDisplayModeId = best.getModeId();
         p.preferredRefreshRate = best.getRefreshRate();
