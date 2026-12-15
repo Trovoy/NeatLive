@@ -524,12 +524,7 @@ fn notify_live(names: Vec<String>) {
     } else {
         (format!("{} 位关注的主播开播了", names.len()), names.join("、"))
     };
-    std::thread::spawn(move || {
-        use tauri_winrt_notification::Toast;
-        if let Err(e) = Toast::new(Toast::POWERSHELL_APP_ID).title(&title).text1(&body).show() {
-            eprintln!("[notify] {e:?}");
-        }
-    });
+    winsys::notify(title, body);
 }
 
 /// For WebDAV: follows redirects only while they stay on https, so the
@@ -3068,10 +3063,7 @@ impl App {
         self.sync_waiting.borrow_mut().push_back(offer);
         let body = format!("{} 发来{}，打开 NeatLive 确认是否导入", self.sync_waiting.borrow().back().map_or("", |o| o.from.as_str()), what);
         self.set_device_status(&body, false);
-        std::thread::spawn(move || {
-            use tauri_winrt_notification::Toast;
-            let _ = Toast::new(Toast::POWERSHELL_APP_ID).title("NeatLive 同步").text1(&body).show();
-        });
+        winsys::notify("NeatLive 同步".into(), body);
         self.sync_ask_next(ui);
     }
 
@@ -3886,11 +3878,10 @@ fn main() -> anyhow::Result<()> {
                 first
             };
             if first {
-                use tauri_winrt_notification::Toast;
-                let _ = Toast::new(Toast::POWERSHELL_APP_ID)
-                    .title("NeatLive 在后台运行")
-                    .text1("点任务栏右下角的图标可以打开。想点关闭就退出，可以在设置 → 窗口里改。")
-                    .show();
+                winsys::notify(
+                    "NeatLive 在后台运行".into(),
+                    "点任务栏右下角的图标可以打开。想点关闭就退出，可以在设置 → 窗口里改。".into(),
+                );
             }
             slint::CloseRequestResponse::KeepWindowShown
         });

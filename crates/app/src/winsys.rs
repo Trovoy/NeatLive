@@ -156,3 +156,63 @@ pub fn gpu_preference() -> i32 {
 pub fn set_gpu_preference(_: i32) -> bool {
     false
 }
+
+/// Windows notifications, sent as NeatLive: its name and icon in the
+/// notification, not those of another program.
+#[cfg(windows)]
+mod toast {
+    use std::os::windows::ffi::OsStrExt;
+    type Hkey = isize;
+    const HKEY_CURRENT_USER: Hkey = 0x8000_0001u32 as i32 as isize;
+    const REG_SZ: u32 = 1;
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegSetKeyValueW(key: Hkey, sub: *const u16, name: *const u16, ty: u32, data: *const u8, len: u32) -> i32;
+    }
+    fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
+        s.encode_wide().chain(Some(0)).collect()
+    }
+
+    // Windows keeps what it first learns of an id: this one has always had
+    // its name and icon. (io.github.trovoy.NeatLive went out once without.)
+    const APP_ID: &str = "io.github.trovoy.NeatLive.Desktop";
+    static ICON: &[u8] = include_bytes!("../assets/icon-256.png");
+
+    /// The sender Windows shows: a name and an icon under the app's id
+    /// (HKCU\Software\Classes\AppUserModelId), the icon a file next to the
+    /// unpacked libmpv. Done on each call, so a moved or cleaned-up icon
+    /// comes back.
+    fn register() -> bool {
+        let Some(dir) = std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("NeatLive")) else {
+            return false;
+        };
+        let icon = dir.join("notify-icon.png");
+        if std::fs::read(&icon).ok().as_deref() != Some(ICON) {
+            if std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&icon, ICON)).is_err() {
+                return false;
+            }
+        }
+        let key = wide(format!("Software\\Classes\\AppUserModelId\\{APP_ID}").as_ref());
+        let set = |name: &str, value: &std::ffi::OsStr| {
+            let (name, data) = (wide(name.as_ref()), wide(value));
+            unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), REG_SZ, data.as_ptr().cast(), (data.len() * 2) as u32) == 0 }
+        };
+        set("DisplayName", "NeatLive".as_ref()) && set("IconUri", icon.as_os_str())
+    }
+
+    pub fn notify(title: String, body: String) {
+        std::thread::spawn(move || {
+            use tauri_winrt_notification::Toast;
+            let id = if register() { APP_ID } else { Toast::POWERSHELL_APP_ID };
+            if let Err(e) = Toast::new(id).title(&title).text1(&body).show() {
+                eprintln!("[notify] {e:?}");
+            }
+        });
+    }
+}
+
+#[cfg(windows)]
+pub use toast::notify;
+
+#[cfg(not(windows))]
+pub fn notify(_: String, _: String) {}
