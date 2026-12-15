@@ -3137,7 +3137,7 @@ fn install_renderer(ui: &PhoneApp, app: Rc<App>) {
                 let w = (ui.get_video_w() * sf).round() as i32;
                 let h = (ui.get_video_h() * sf).round() as i32;
                 // In the window already: the hint is for going in.
-                if !ui.get_pip() && w > 0 && h > 0 && app.pip_rect.get() != (x, y, x + w, y + h) {
+                if !ui.get_tiny() && w > 0 && h > 0 && app.pip_rect.get() != (x, y, x + w, y + h) {
                     app.pip_rect.set((x, y, x + w, y + h));
                     java::set_pip_video((0, 0), (x, y, x + w, y + h));
                 }
