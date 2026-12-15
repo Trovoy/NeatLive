@@ -1140,6 +1140,11 @@ export component PhoneApp inherits Window {
     out property <int> lanes: max(1, floor((root.video-h * [0.25, 0.5, 0.75, 1.0][root.dm-area] - 8px) / (root.dm-size * 1.45)));
     property <length> top-inset: root.safe-area-insets.top;
     property <length> bottom-inset: root.safe-area-insets.bottom;
+    // Landscape player bars: their rows, clear of the camera cutout and the
+    // gesture bar.
+    property <length> side-pad: max(20px, root.safe-area-insets.left, root.safe-area-insets.right);
+    property <length> bar-top: max(6px, root.top-inset);
+    property <length> bar-bottom: max(4px, root.bottom-inset);
 
     callback select-site(int);
     callback refresh();
@@ -2356,7 +2361,7 @@ export component PhoneApp inherits Window {
                     property <float> alpha: root.dm-opacity / 100;
                     for d in root.danmaku: Text {
                         x: parent.width - (root.now-ms - d.start) * (parent.width + 300px) / root.dm-duration;
-                        y: (root.wide && root.chrome-shown ? 66px : 8px) + d.lane * root.dm-size * 1.45;
+                        y: (root.wide && root.chrome-shown ? root.bar-top + 54px : 8px) + d.lane * root.dm-size * 1.45;
                         // Past the area after it shrank: gone, rather than over another lane.
                         visible: d.lane < root.lanes;
                         text: d.text;
@@ -2650,67 +2655,60 @@ export component PhoneApp inherits Window {
                 }
             }
 
-            // Landscape: two floating bars over the video.
+            // Landscape: the controls along the top and bottom edges, over
+            // a shade that fades from the edge into the picture.
             Rectangle {
                 // Gives way to a settings panel.
                 opacity: root.chrome-shown && root.sheet == 0 ? 1 : 0;
                 visible: root.wide && !root.tiny && self.opacity > 0.01;
                 animate opacity { duration: 180ms; easing: ease-out; }
-                property <length> bar-w: min(660px, self.width - 48px);
-                LitSurface {
-                    x: (parent.width - self.width) / 2;
-                    y: max(12px, root.top-inset);
-                    width: parent.bar-w;
+                Rectangle {
+                    y: 0;
+                    height: root.bar-top + 48px + 36px;
+                    background: @linear-gradient(180deg, #000000B3 0%, #00000066 55%, #00000000 100%);
+                }
+                Rectangle {
+                    y: parent.height - self.height;
+                    height: 52px + root.bar-bottom + 44px;
+                    background: @linear-gradient(0deg, #000000C0 0%, #00000070 50%, #00000000 100%);
+                }
+                HorizontalLayout {
+                    // The back arrow: its tap area reaches past the side margin.
+                    x: root.side-pad - 10px;
+                    width: parent.width - 2 * root.side-pad + 10px;
+                    y: root.bar-top;
                     height: 48px;
-                    radius: 16px;
-                    // One solid layer: over video a see-through rim showed the
-                    // picture around the bar, and a sheen set the face apart from
-                    // the rim. Only the top edge is lit.
-                    fill: #121317;
-                    rim-top: #FFFFFF2A;
-                    rim-bottom: #121317;
-                    sheen: false;
-                    HorizontalLayout {
-                        padding-left: 4px;
-                        padding-right: 8px;
-                        spacing: 10px;
-                        IconTap { width: 40px; d: Icons.back; size: 20px; ink: Theme.player-text; clicked => { root.set-fullscreen(false); } }
-                        VerticalLayout { alignment: center; Avatar { size: 30px; source: root.room-avatar; has-source: root.room-has-avatar; initial: root.room-initial; tint: root.room-tint; } }
-                        VerticalLayout {
-                            alignment: center;
-                            horizontal-stretch: 1;
-                            Text { text: root.room-title; font-size: 14px; font-weight: Theme.w-strong; color: Theme.player-text; overflow: elide; }
-                            Text { text: root.room-user + " · " + root.room-meta; font-size: 11px; color: Theme.muted; overflow: elide; }
-                        }
-                        VerticalLayout {
-                            alignment: center;
-                            Rectangle {
-                                height: 32px;
-                                width: lf.width + 24px;
-                                border-radius: 8px;
-                                background: root.followed ? #FFFFFF1F : Theme.accent;
-                                lf := Label { text: root.followed ? "已关注" : "关注"; font-size: 13px; font-weight: Theme.w-strong; ink: root.followed ? Theme.player-text : Theme.on-accent; }
-                                TouchArea { clicked => { root.toggle-follow(); } }
-                            }
+                    spacing: 10px;
+                    IconTap { width: 40px; d: Icons.back; size: 20px; ink: Theme.player-text; clicked => { root.set-fullscreen(false); } }
+                    VerticalLayout { alignment: center; Avatar { size: 30px; source: root.room-avatar; has-source: root.room-has-avatar; initial: root.room-initial; tint: root.room-tint; } }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Text { text: root.room-title; font-size: 14px; font-weight: Theme.w-strong; color: Theme.player-text; overflow: elide; }
+                        Text { text: root.room-user + " · " + root.room-meta; font-size: 11px; color: #FFFFFFB0; overflow: elide; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 32px;
+                            width: lf.width + 24px;
+                            border-radius: 8px;
+                            background: root.followed ? #FFFFFF26 : Theme.accent;
+                            lf := Label { text: root.followed ? "已关注" : "关注"; font-size: 13px; font-weight: Theme.w-strong; ink: root.followed ? Theme.player-text : Theme.on-accent; }
+                            TouchArea { clicked => { root.toggle-follow(); } }
                         }
                     }
                 }
-                bar := LitSurface {
-                    x: (parent.width - self.width) / 2;
-                    y: parent.height - max(14px, root.bottom-inset) - self.height;
-                    width: parent.bar-w;
-                    height: 56px;
-                    radius: 16px;
-                    // One solid layer: over video a see-through rim showed the
-                    // picture around the bar, and a sheen set the face apart from
-                    // the rim. Only the top edge is lit.
-                    fill: #121317;
-                    rim-top: #FFFFFF2A;
-                    rim-bottom: #121317;
-                    sheen: false;
+                bar := Rectangle {
+                    // Icon buttons carry their own 12px of space: the row starts
+                    // that much outside the margin, so the icons line up with it.
+                    x: root.side-pad - 12px;
+                    width: parent.width - 2 * root.side-pad + 24px;
+                    y: parent.height - root.bar-bottom - self.height;
+                    height: 52px;
                     // Three groups: playback left, danmaku centre, picture right.
                     HorizontalLayout {
-                        x: 8px;
+                        x: 0px;
                         // Buttons are 44 tall: centred in the bar.
                         y: (parent.height - 44px) / 2;
                         height: 44px;
@@ -2729,7 +2727,7 @@ export component PhoneApp inherits Window {
                         IconTap { d: Icons.dm-settings; size: 19px; ink: Theme.player-text; clicked => { root.sheet = 5; } }
                     }
                     right-group := HorizontalLayout {
-                        x: parent.width - 10px - self.preferred-width;
+                        x: parent.width - self.preferred-width;
                         width: self.preferred-width;
                         // Buttons are 44 tall: centred in the bar.
                         y: (parent.height - 44px) / 2;
@@ -2902,11 +2900,11 @@ export component PhoneApp inherits Window {
             LitSurface {
                 // In landscape a panel at the right, clear of the middle of
                 // the picture; otherwise at the bottom.
-                // Landscape: where the bars are, right edge on theirs.
+                // Landscape: right edge on the bars' margin.
                 property <length> top: max(12px, root.top-inset);
                 property <length> room: root.wide ? parent.height - self.top - max(14px, root.bottom-inset)
                     : parent.height - root.top-inset - root.bottom-inset - 28px;
-                x: root.wide ? (parent.width + min(660px, parent.width - 48px)) / 2 - self.width + (parent.on ? 0px : 48px)
+                x: root.wide ? parent.width - root.side-pad - self.width + (parent.on ? 0px : 48px)
                     : (parent.width - self.width) / 2;
                 // Typing a group name: up top, clear of the keyboard.
                 y: root.wide ? self.top + (self.room - self.height) / 2
