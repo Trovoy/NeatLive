@@ -3,6 +3,9 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 ## [0.1.2] - 2026-12-15
+### 新增
+
+- 第一个 Android 版：首页、分区、搜索、直播间和弹幕、横屏全屏、关注和历史、扫码登录、局域网同步
 
 ### 改进
 
