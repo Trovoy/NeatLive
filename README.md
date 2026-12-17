@@ -264,3 +264,13 @@ README 截图中的画面来自开源动画电影 [Sintel](https://durian.blende
 - 直播内容的版权归各平台和主播所有。使用 NeatLive 时请遵守所在地法律和各平台的服务条款，因使用产生的后果由使用者自行承担。
 - 软件按 GPL-3.0 “按原样”提供，不附带任何担保。
 - 如果本项目侵犯了您的合法权益，请通过本仓库的 Issues 联系，会及时处理。提交问题时请不要附上账号 Cookie、私人直播源或含敏感信息的日志；安全问题请按 [SECURITY.md](SECURITY.md) 私下报告。
+
+## Star 趋势
+
+<a href="https://www.star-history.com/#Trovoy/NeatLive&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=trovoy/neatlive&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=trovoy/neatlive&type=Date" />
+    <img alt="Star 趋势" src="https://api.star-history.com/svg?repos=trovoy/neatlive&type=Date" />
+  </picture>
+</a>
